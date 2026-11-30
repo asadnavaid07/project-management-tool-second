@@ -1,6 +1,7 @@
 // controllers/usercontroller.js
 const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
+const { createNotification } = require("./notificationController");
 
 /* =========================================================
    HELPER: SAFE DATABASE QUERY WITH CONNECTION RELEASE
@@ -790,6 +791,17 @@ const updateUserRemarks = async (req, res) => {
     );
 
     console.log('? Remarks saved for user:', id);
+
+    if (remarks && String(remarks).trim() && String(id) !== String(req.user?.id)) {
+      await createNotification({
+        userId: id,
+        type: "remarks_updated",
+        title: "Management Remarks Updated",
+        message: `Management posted a new remark on your profile: "${String(remarks).trim().slice(0, 90)}${String(remarks).trim().length > 90 ? "..." : ""}"`,
+        link: "/dashboard",
+        entityId: id,
+      });
+    }
 
     return res.status(200).json({
       success: true,

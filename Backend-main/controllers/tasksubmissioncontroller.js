@@ -1,5 +1,6 @@
 const { Pool } = require('pg');
 const pool = require('../config/db'); // Your DB connection
+const { notifyManagers, createNotification } = require('./notificationController');
 
 // Helper to check if user is assigned to task
 const isTaskAssignee = async (taskId, userId) => {
@@ -32,7 +33,7 @@ const addSubmission = async (req, res) => {
 
         // Verify task exists
         const taskResult = await pool.query(
-            'SELECT id, assignee_id, status FROM tasks WHERE id = $1',
+            'SELECT id, name, title, assignee_id, status FROM tasks WHERE id = $1',
             [taskId]
         );
 
@@ -101,6 +102,16 @@ const addSubmission = async (req, res) => {
                 ['In Progress', taskId]
             );
         }
+
+        const taskTitle = task.title || task.name || 'Task';
+        await notifyManagers({
+            type: 'work_submitted',
+            title: `Work Deliverable Submitted: ${taskTitle}`,
+            message: `${req.user?.full_name || 'A team member'} submitted work (v${result.rows[0]?.version || 1}) for "${taskTitle}".`,
+            link: '/tasks',
+            entityId: taskId,
+            excludeUserId: userId,
+        });
 
         res.status(201).json({
             success: true,

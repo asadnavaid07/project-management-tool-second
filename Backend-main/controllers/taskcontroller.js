@@ -1,5 +1,6 @@
 // controllers/taskcontroller.js
 const pool = require("../config/db");
+const { createNotification, notifyManagers } = require("./notificationController");
 
 /* =========================================================
    HELPER: SAFE DATABASE QUERY WITH CONNECTION RELEASE
@@ -356,6 +357,19 @@ const createTask = async (req, res) => {
         task.assignee_name = assigneeName;
         task.assignee_email = assigneeEmail;
 
+        if (assigneeId) {
+            createNotification({
+                userId: assigneeId,
+                actorId: userId,
+                actorName: req.user?.full_name || "Manager",
+                type: "task_assigned",
+                title: `New Task Assigned: ${trimmedName}`,
+                message: `You have been assigned to "${trimmedName}" (Priority: ${priority || "Medium"}, Due: ${finalDueDate} at ${finalDueTime}).`,
+                link: "/tasks",
+                entityId: task.id,
+            }).catch(() => {});
+        }
+
         console.log('✅ Task created:', task.id);
 
         return res.status(201).json({
@@ -683,6 +697,30 @@ const updateTaskStatus = async (req, res) => {
 
         console.log('✅ Task status updated:', taskId, 'from', currentStatus, 'to', status);
 
+        notifyManagers({
+            actorId: userId,
+            actorName: req.user?.full_name || "Team Member",
+            type: status === "Completed" ? "task_completed" : "task_status",
+            title: status === "Completed" ? `Task Completed: ${task.name}` : `Task Status Updated: ${task.name}`,
+            message: `${req.user?.full_name || "A member"} updated "${task.name}" from ${currentStatus} to ${status}.`,
+            link: "/tasks",
+            entityId: task.id,
+            projectId: task.project_id,
+        }).catch(() => {});
+
+        if (task.assignee_id && String(task.assignee_id) !== String(userId)) {
+            createNotification({
+                userId: task.assignee_id,
+                actorId: userId,
+                actorName: req.user?.full_name || "Manager",
+                type: "task_status",
+                title: `Task Status Updated: ${task.name}`,
+                message: `Your task "${task.name}" was marked as ${status} by ${req.user?.full_name || "Management"}.`,
+                link: "/tasks",
+                entityId: task.id,
+            }).catch(() => {});
+        }
+
         return res.status(200).json({
             success: true,
             message: "Task status updated successfully.",
@@ -944,6 +982,17 @@ const assignTask = async (req, res) => {
         const updatedTask = updateResult.rows[0];
         updatedTask.assignee_name = assignee.full_name;
         updatedTask.assignee_email = assignee.email;
+
+        createNotification({
+            userId: assigneeId,
+            actorId: userId,
+            actorName: req.user?.full_name || "Manager",
+            type: "task_assigned",
+            title: `Task Assigned: ${updatedTask.name || updatedTask.title || "Task"}`,
+            message: `You have been assigned to task "${updatedTask.name || updatedTask.title || "Task"}".`,
+            link: "/tasks",
+            entityId: taskId,
+        }).catch(() => {});
 
         console.log('✅ Task assigned:', taskId, 'to', assignee.full_name);
 

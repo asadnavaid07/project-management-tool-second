@@ -1,5 +1,6 @@
 // controllers/challengecontroller.js
 const pool = require("../config/db");
+const { notifyManagers } = require("./notificationController");
 
 const MANAGEMENT_ROLES = [
   "Project Manager",
@@ -255,6 +256,17 @@ const createTaskChallenge = async (req, res) => {
         );
 
         console.log('✅ Challenge created:', result.rows[0].id);
+
+        notifyManagers({
+            actorId: req.user.id,
+            actorName: req.user.full_name || "Team Member",
+            type: "blocker_reported",
+            title: "Blocker Reported on Task",
+            message: `${req.user.full_name || "A member"} reported a blocker: "${challenge.trim().slice(0, 120)}"`,
+            link: "/tasks",
+            entityId: taskId,
+            projectId: task.project_id,
+        }).catch(() => {});
 
         return res.status(201).json({
             success: true,

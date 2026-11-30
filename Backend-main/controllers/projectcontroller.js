@@ -1,5 +1,6 @@
 // controllers/projectcontroller.js
 const pool = require("../config/db");
+const { createNotification } = require("./notificationController");
 
 /* =========================================================
    HELPER: SAFE DATABASE QUERY WITH CONNECTION RELEASE
@@ -336,6 +337,19 @@ const createProject = async (req, res) => {
             }
         } catch (e) {
             console.warn("Could not insert creator to project_members:", e.message);
+        }
+
+        if (finalAssignedTo) {
+            createNotification({
+                userId: finalAssignedTo,
+                actorId: req.user?.id,
+                actorName: req.user?.full_name || "Manager",
+                type: "project_assigned",
+                title: `New Project Assigned: ${name.trim()}`,
+                message: `You have been assigned to project "${name.trim()}" (${domain || "General"}).`,
+                link: `/projects/${projectId}`,
+                entityId: projectId,
+            }).catch(() => {});
         }
 
         console.log('✅ Project created:', result.rows[0].id);
@@ -755,6 +769,17 @@ const assignProject = async (req, res) => {
             `,
             [targetUserId, projectId, project.name]
         );
+
+        createNotification({
+            userId: targetUserId,
+            actorId: req.user?.id,
+            actorName: req.user?.full_name || "Manager",
+            type: "project_assigned",
+            title: `Project Assigned: ${project.name}`,
+            message: `You have been assigned to lead project "${project.name}".`,
+            link: `/projects/${projectId}`,
+            entityId: projectId,
+        }).catch(() => {});
 
         console.log('✅ Project assigned:', projectId, 'to user:', targetUserId);
 

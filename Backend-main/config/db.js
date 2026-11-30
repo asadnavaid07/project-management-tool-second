@@ -210,6 +210,20 @@ async function initDatabase(poolInstance, isRealPostgres = false) {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
 
+        CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          actor_id TEXT,
+          actor_name TEXT,
+          type TEXT NOT NULL DEFAULT 'info',
+          title TEXT NOT NULL,
+          message TEXT NOT NULL,
+          link TEXT DEFAULT '/tasks',
+          entity_id TEXT,
+          is_read BOOLEAN NOT NULL DEFAULT false,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+        );
+
         -- Column & constraint migrations
         ALTER TABLE users ADD COLUMN IF NOT EXISTS remarks TEXT DEFAULT '';
         ALTER TABLE task_submissions ALTER COLUMN link DROP NOT NULL;
