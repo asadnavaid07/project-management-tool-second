@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { authenticateToken } = require("../middleware/authmiddleware");
+const { authenticate } = require("../middleware/authMiddleware");
 const {
   checkIn,
   checkOut,
@@ -9,7 +9,7 @@ const {
   upsertAttendanceManual,
 } = require("../controllers/attendanceController");
 
-router.use(authenticateToken);
+router.use(authenticate);
 
 router.get("/me", getMyAttendance);
 router.post("/check-in", checkIn);
