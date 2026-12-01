@@ -2,6 +2,7 @@
 const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const { recordDailyCheckIn } = require("./attendanceController");
 
 /* =========================================================
    HELPER: SAFE DATABASE QUERY WITH CONNECTION RELEASE
@@ -134,6 +135,11 @@ const login = async (req, res) => {
         );
 
         /* ---------------------------------------------------------
+           MARK FIRST-LOGIN-OF-DAY ATTENDANCE AUTOMATICALLY
+        --------------------------------------------------------- */
+        const attendanceResult = await recordDailyCheckIn(user.id);
+
+        /* ---------------------------------------------------------
            JWT SECRET CHECK
         --------------------------------------------------------- */
 
@@ -172,6 +178,7 @@ const login = async (req, res) => {
             success: true,
             message: "Login successful.",
             token,
+            attendance: attendanceResult?.record || null,
             user: {
                 id: user.id,
                 fullName: user.full_name,

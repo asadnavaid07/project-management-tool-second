@@ -224,6 +224,23 @@ async function initDatabase(poolInstance, isRealPostgres = false) {
           created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         );
 
+        CREATE TABLE IF NOT EXISTS attendance (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          date DATE NOT NULL,
+          check_in_time TIMESTAMP WITH TIME ZONE,
+          check_out_time TIMESTAMP WITH TIME ZONE,
+          status TEXT NOT NULL DEFAULT 'Present',
+          late_minutes INTEGER NOT NULL DEFAULT 0,
+          notes TEXT DEFAULT '',
+          marked_by TEXT DEFAULT 'auto',
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+          updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+          UNIQUE (user_id, date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date DESC);
+        CREATE INDEX IF NOT EXISTS idx_attendance_user_id ON attendance(user_id);
+
         -- Column & constraint migrations
         ALTER TABLE users ADD COLUMN IF NOT EXISTS remarks TEXT DEFAULT '';
         ALTER TABLE task_submissions ALTER COLUMN link DROP NOT NULL;

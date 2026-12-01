@@ -107,6 +107,7 @@ export default function TopBar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [teamMenuOpen, setTeamMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [attendanceOpen, setAttendanceOpen] = useState(false);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -114,9 +115,18 @@ export default function TopBar() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [desktopPerm, setDesktopPerm] = useState<NotificationPermission>("default");
 
+  const [myAttendance, setMyAttendance] = useState<{
+    today: any;
+    records: any[];
+    summary: { present: number; late: number; half_day: number; on_leave: number; total_marked: number };
+    timezone: string;
+  } | null>(null);
+  const [checkingOut, setCheckingOut] = useState(false);
+
   const menuRef = useRef<HTMLDivElement>(null);
   const teamMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const attendanceRef = useRef<HTMLDivElement>(null);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const initialLoadDoneRef = useRef(false);
 
@@ -232,17 +242,62 @@ export default function TopBar() {
   }, [user?.id, router]);
 
   // Poll every 12 seconds + fetch on mount and window focus
+  const fetchMyAttendance = useCallback(async () => {
+    const token = getToken();
+    if (!token || !user?.id) return;
+    try {
+      const res = await fetch(`${API_BASE}/attendance/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success) {
+        setMyAttendance({
+          today: data.today || null,
+          records: data.records || [],
+          summary: data.summary || { present: 0, late: 0, half_day: 0, on_leave: 0, total_marked: 0 },
+          timezone: data.timezone || "Asia/Karachi",
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }, [user?.id]);
+
+  const handleCheckOut = async () => {
+    const token = getToken();
+    if (!token) return;
+    setCheckingOut(true);
+    try {
+      const res = await fetch(`${API_BASE}/attendance/check-out`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        await fetchMyAttendance();
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setCheckingOut(false);
+    }
+  };
+
   useEffect(() => {
     if (!user?.id) return;
     fetchNotifications();
+    fetchMyAttendance();
     const interval = setInterval(fetchNotifications, 12000);
-    const onFocus = () => fetchNotifications();
+    const onFocus = () => {
+      fetchNotifications();
+      fetchMyAttendance();
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
     };
-  }, [user?.id, fetchNotifications]);
+  }, [user?.id, fetchNotifications, fetchMyAttendance]);
 
   // Auto-dismiss toasts after 6 seconds
   useEffect(() => {
@@ -330,13 +385,23 @@ export default function TopBar() {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
       }
+      if (attendanceRef.current && !attendanceRef.current.contains(e.target as Node)) {
+        setAttendanceOpen(false);
+      }
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setMenuOpen(false);
+    const token = getToken();
+    if (token) {
+      fetch(`${API_BASE}/attendance/check-out`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => null);
+    }
     logout();
     router.replace("/login");
   };
@@ -549,6 +614,161 @@ export default function TopBar() {
               className="w-48 xl:w-64 bg-gray-50 border border-gray-200 text-sm rounded-lg pl-8 pr-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 focus:bg-white transition-all placeholder:text-gray-400"
             />
           </div>
+
+          {/* Attendance Status Pill & Quick History */}
+          {myAttendance?.today && (
+            <div ref={attendanceRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setAttendanceOpen((o) => !o);
+                  if (!attendanceOpen) fetchMyAttendance();
+                }}
+                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
+                  myAttendance.today.status === "Late"
+                    ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100/70"
+                    : "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100/70"
+                }`}
+                title="Today's Attendance (click to view history or check out)"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    myAttendance.today.status === "Late" ? "bg-amber-500" : "bg-emerald-500"
+                  }`}
+                />
+                <Clock size={12} />
+                <span>
+                  In{" "}
+                  {myAttendance.today.check_in_time
+                    ? new Intl.DateTimeFormat("en-US", {
+                        timeZone: myAttendance.timezone || "Asia/Karachi",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hour12: true,
+                      }).format(new Date(myAttendance.today.check_in_time))
+                    : "Marked"}
+                </span>
+              </button>
+
+              {attendanceOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                  <div className="px-4 py-3 bg-gradient-to-r from-emerald-50/70 to-indigo-50/40 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">My Attendance</p>
+                      <p className="text-[10px] text-slate-500">Auto-marked on first login each day</p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                        myAttendance.today.status === "Late"
+                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}
+                    >
+                      {myAttendance.today.status}
+                    </span>
+                  </div>
+
+                  <div className="p-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Check-In</p>
+                        <p className="text-xs font-extrabold text-slate-900 mt-0.5">
+                          {myAttendance.today.check_in_time
+                            ? new Intl.DateTimeFormat("en-US", {
+                                timeZone: myAttendance.timezone || "Asia/Karachi",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: true,
+                              }).format(new Date(myAttendance.today.check_in_time))
+                            : "—"}
+                        </p>
+                      </div>
+                      <div className="bg-slate-50 border border-slate-100 rounded-xl p-2.5">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Check-Out</p>
+                        <p className="text-xs font-extrabold text-slate-900 mt-0.5">
+                          {myAttendance.today.check_out_time
+                            ? new Intl.DateTimeFormat("en-US", {
+                                timeZone: myAttendance.timezone || "Asia/Karachi",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: true,
+                              }).format(new Date(myAttendance.today.check_out_time))
+                            : "Active"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={checkingOut}
+                      onClick={handleCheckOut}
+                      className="w-full py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      {checkingOut
+                        ? "Recording Check-Out..."
+                        : myAttendance.today.check_out_time
+                        ? "Update Check-Out Time"
+                        : "Mark Check-Out Now"}
+                    </button>
+
+                    <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                      <div className="bg-emerald-50/70 rounded-xl p-2">
+                        <p className="text-[10px] font-bold text-emerald-700">Present</p>
+                        <p className="text-sm font-black text-emerald-900">{myAttendance.summary.present}</p>
+                      </div>
+                      <div className="bg-amber-50/70 rounded-xl p-2">
+                        <p className="text-[10px] font-bold text-amber-700">Late</p>
+                        <p className="text-sm font-black text-amber-900">{myAttendance.summary.late}</p>
+                      </div>
+                      <div className="bg-sky-50/70 rounded-xl p-2">
+                        <p className="text-[10px] font-bold text-sky-700">Leave</p>
+                        <p className="text-sm font-black text-sky-900">{myAttendance.summary.on_leave}</p>
+                      </div>
+                    </div>
+
+                    {myAttendance.records.length > 0 && (
+                      <div className="border-t border-slate-100 pt-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Recent Days (This Month)
+                        </p>
+                        <div className="max-h-36 overflow-y-auto space-y-1">
+                          {myAttendance.records.slice(0, 7).map((r: any) => (
+                            <div
+                              key={r.id || r.date}
+                              className="flex items-center justify-between text-[11px] py-1 px-2 rounded-lg hover:bg-slate-50"
+                            >
+                              <span className="font-semibold text-slate-700">{r.date}</span>
+                              <span className="text-slate-500">
+                                {r.check_in_time
+                                  ? new Intl.DateTimeFormat("en-US", {
+                                      timeZone: myAttendance.timezone || "Asia/Karachi",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                      hour12: true,
+                                    }).format(new Date(r.check_in_time))
+                                  : "—"}
+                              </span>
+                              <span
+                                className={`font-bold ${
+                                  r.status === "Present"
+                                    ? "text-emerald-600"
+                                    : r.status === "Late"
+                                    ? "text-amber-600"
+                                    : "text-sky-600"
+                                }`}
+                              >
+                                {r.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Live Notification Center */}
           <div ref={notifRef} className="relative">

@@ -11,6 +11,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { API_BASE, getAuthHeaders } from "@/lib/api";
+import AttendancePanel from "../Components/AttendancePanel";
 
 type UserItem = {
   id: string;
@@ -87,7 +88,7 @@ export default function AdminDashboard() {
     }
   }, [user, isAdmin, router]);
 
-  const [activeTab, setActiveTab] = useState<"overview" | "members" | "kpis" | "programs" | "projects">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "members" | "kpis" | "attendance" | "programs" | "projects">("overview");
   const [loading, setLoading] = useState(true);
 
   // Data states
@@ -639,6 +640,7 @@ export default function AdminDashboard() {
           { key: "overview", label: "Overview & Quick Actions", icon: Sparkles },
           { key: "members", label: `Members (${usersList.length})`, icon: Users },
           { key: "kpis", label: `Individual Member KPIs (${usersList.length})`, icon: Award },
+          { key: "attendance", label: "Attendance Records", icon: Calendar },
           { key: "programs", label: `Programs (${programsList.length})`, icon: Layers },
           { key: "projects", label: `Projects (${projectsList.length})`, icon: FolderKanban },
         ].map(t => (
@@ -1045,6 +1047,9 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+
+      {/* ════════════════ TAB: ATTENDANCE RECORDS ════════════════ */}
+      {activeTab === "attendance" && <AttendancePanel />}
 
       {/* ════════════════ TAB: PROGRAMS ════════════════ */}
       {activeTab === "programs" && (
