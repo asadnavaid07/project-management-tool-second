@@ -1,8 +1,6 @@
 const pool = require("../config/db");
 
 const COMPANY_TIMEZONE = process.env.COMPANY_TIMEZONE || "Asia/Karachi";
-const LATE_CUTOFF_HOUR = 9;
-const LATE_CUTOFF_MINUTE = 30; // 09:30 AM PKT
 
 let attendanceTableReady = false;
 
@@ -25,6 +23,7 @@ const ensureAttendanceTable = async () => {
     );
     CREATE INDEX IF NOT EXISTS idx_attendance_date ON attendance(date DESC);
     CREATE INDEX IF NOT EXISTS idx_attendance_user_id ON attendance(user_id);
+    UPDATE attendance SET status = 'Present', late_minutes = 0 WHERE marked_by = 'auto' AND status = 'Late';
   `);
   attendanceTableReady = true;
 };
@@ -76,7 +75,7 @@ const recordDailyCheckIn = async (userId) => {
   if (!userId) return null;
   try {
     await ensureAttendanceTable();
-    const { dateStr, hour, minute } = getCompanyLocalTime();
+    const { dateStr } = getCompanyLocalTime();
 
     const existing = await pool.query(
       `SELECT * FROM attendance WHERE user_id = $1 AND date = $2::date LIMIT 1`,
@@ -87,11 +86,8 @@ const recordDailyCheckIn = async (userId) => {
       return { record: existing.rows[0], alreadyMarked: true };
     }
 
-    const totalMinutes = hour * 60 + minute;
-    const cutoffMinutes = LATE_CUTOFF_HOUR * 60 + LATE_CUTOFF_MINUTE;
-    const isLate = totalMinutes > cutoffMinutes;
-    const lateMinutes = isLate ? totalMinutes - cutoffMinutes : 0;
-    const status = isLate ? "Late" : "Present";
+    const status = "Present";
+    const lateMinutes = 0;
     const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     const inserted = await pool.query(
@@ -236,7 +232,6 @@ const getMyAttendance = async (req, res) => {
       success: true,
       todayDate: dateStr,
       timezone: COMPANY_TIMEZONE,
-      cutoffTime: `${String(LATE_CUTOFF_HOUR).padStart(2, "0")}:${String(LATE_CUTOFF_MINUTE).padStart(2, "0")}`,
       today: todayCheck?.record || null,
       records,
       summary,
@@ -384,7 +379,6 @@ const getAllAttendance = async (req, res) => {
       month: selectedMonth,
       todayDate,
       timezone: COMPANY_TIMEZONE,
-      cutoffTime: `${String(LATE_CUTOFF_HOUR).padStart(2, "0")}:${String(LATE_CUTOFF_MINUTE).padStart(2, "0")}`,
       summary: {
         totalMembers,
         presentCount,

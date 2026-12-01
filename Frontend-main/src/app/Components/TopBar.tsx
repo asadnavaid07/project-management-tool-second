@@ -714,15 +714,15 @@ export default function TopBar() {
                     <div className="grid grid-cols-3 gap-2 pt-1 text-center">
                       <div className="bg-emerald-50/70 rounded-xl p-2">
                         <p className="text-[10px] font-bold text-emerald-700">Present</p>
-                        <p className="text-sm font-black text-emerald-900">{myAttendance.summary.present}</p>
-                      </div>
-                      <div className="bg-amber-50/70 rounded-xl p-2">
-                        <p className="text-[10px] font-bold text-amber-700">Late</p>
-                        <p className="text-sm font-black text-amber-900">{myAttendance.summary.late}</p>
+                        <p className="text-sm font-black text-emerald-900">{myAttendance.summary.present + myAttendance.summary.late}</p>
                       </div>
                       <div className="bg-sky-50/70 rounded-xl p-2">
                         <p className="text-[10px] font-bold text-sky-700">Leave</p>
                         <p className="text-sm font-black text-sky-900">{myAttendance.summary.on_leave}</p>
+                      </div>
+                      <div className="bg-indigo-50/70 rounded-xl p-2">
+                        <p className="text-[10px] font-bold text-indigo-700">Total Days</p>
+                        <p className="text-sm font-black text-indigo-900">{myAttendance.summary.total_marked}</p>
                       </div>
                     </div>
 

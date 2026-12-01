@@ -214,7 +214,6 @@ export default function AttendancePanel() {
         "First Login (Check-In)",
         "Check-Out",
         "Hours Worked",
-        "Late Minutes",
         "Marked By",
         "Notes",
       ];
@@ -227,7 +226,6 @@ export default function AttendancePanel() {
         formatLocalTime(r.check_in_time, timezone),
         formatLocalTime(r.check_out_time, timezone),
         r.hours_worked != null ? `${r.hours_worked}` : "",
-        r.late_minutes || 0,
         r.marked_by === "auto" ? "Auto (First Login)" : r.marked_by || "System",
         `"${(r.notes || "").replace(/"/g, '""')}"`,
       ]);
@@ -240,11 +238,9 @@ export default function AttendancePanel() {
         "Email",
         "Role",
         "Present Days",
-        "Late Days",
         "Half Days",
         "On Leave",
         "Total Attended",
-        "Total Late Minutes",
       ];
       const rows = filteredMonthly.map((r) => [
         selectedMonth,
@@ -252,11 +248,9 @@ export default function AttendancePanel() {
         r.email || "",
         `"${(r.role || "").replace(/"/g, '""')}"`,
         r.present_days,
-        r.late_days,
         r.half_days,
         r.leave_days,
         r.total_attended,
-        r.total_late_minutes,
       ]);
       csvContent = [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
       fileName = `attendance_monthly_${selectedMonth}.csv`;
@@ -317,7 +311,7 @@ export default function AttendancePanel() {
             <CalendarDays size={16} className="text-indigo-600" /> Attendance Records &amp; Live Check-In Monitor
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Automatically marked on first login each day ({timezone}, On-Time cutoff: <strong>{cutoffTime} AM</strong>).
+            Automatically marked as Present on first login each day ({timezone}).
           </p>
         </div>
 
@@ -383,7 +377,7 @@ export default function AttendancePanel() {
       </div>
 
       {/* Live Daily Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase text-slate-400">Total Active</span>
@@ -398,17 +392,8 @@ export default function AttendancePanel() {
             <span className="text-[11px] font-bold uppercase text-emerald-700">Present</span>
             <CheckCircle2 size={14} className="text-emerald-600" />
           </div>
-          <p className="text-xl font-black text-emerald-900 mt-1">{summary.presentCount}</p>
-          <p className="text-[10px] text-emerald-600 font-semibold">On time (≤ {cutoffTime})</p>
-        </div>
-
-        <div className="bg-amber-50/50 border border-amber-200/80 rounded-2xl p-3.5 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase text-amber-700">Late</span>
-            <Clock size={14} className="text-amber-600" />
-          </div>
-          <p className="text-xl font-black text-amber-900 mt-1">{summary.lateCount}</p>
-          <p className="text-[10px] text-amber-600 font-semibold">After {cutoffTime} AM</p>
+          <p className="text-xl font-black text-emerald-900 mt-1">{summary.presentCount + summary.lateCount}</p>
+          <p className="text-[10px] text-emerald-600 font-semibold">Checked in today</p>
         </div>
 
         <div className="bg-rose-50/50 border border-rose-200/80 rounded-2xl p-3.5 shadow-xs">
@@ -422,9 +407,9 @@ export default function AttendancePanel() {
           <p className="text-[10px] text-rose-600 font-semibold">Not checked in</p>
         </div>
 
-        <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs col-span-2 md:col-span-1">
+        <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-3.5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase text-indigo-700">Rate</span>
+            <span className="text-[11px] font-bold uppercase text-indigo-700">Attendance Rate</span>
             <Calendar size={14} className="text-indigo-600" />
           </div>
           <p className="text-xl font-black text-indigo-900 mt-1">{summary.attendanceRate}%</p>
@@ -448,7 +433,7 @@ export default function AttendancePanel() {
 
         {viewMode === "daily" && (
           <div className="flex items-center gap-1.5 flex-wrap">
-            {["All", "Present", "Late", "Half Day", "On Leave", "Absent"].map((st) => (
+            {["All", "Present", "Half Day", "On Leave", "Absent"].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -560,24 +545,22 @@ export default function AttendancePanel() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   <th className="py-3 px-4">Employee</th>
                   <th className="py-3 px-4 text-center">Present</th>
-                  <th className="py-3 px-4 text-center">Late</th>
                   <th className="py-3 px-4 text-center">Half Day</th>
                   <th className="py-3 px-4 text-center">On Leave</th>
                   <th className="py-3 px-4 text-center">Total Attended</th>
-                  <th className="py-3 px-4 text-center">Total Late Mins</th>
                   <th className="py-3 px-4">Last Check-In</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={6} className="py-10 text-center text-slate-400">
                       Loading monthly summary...
                     </td>
                   </tr>
                 ) : filteredMonthly.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={6} className="py-10 text-center text-slate-400">
                       No records for {selectedMonth}.
                     </td>
                   </tr>
@@ -595,17 +578,13 @@ export default function AttendancePanel() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-center font-bold text-emerald-700">{row.present_days}</td>
-                      <td className="py-3 px-4 text-center font-bold text-amber-700">{row.late_days}</td>
+                      <td className="py-3 px-4 text-center font-bold text-emerald-700">{row.present_days + row.late_days}</td>
                       <td className="py-3 px-4 text-center font-bold text-orange-700">{row.half_days}</td>
                       <td className="py-3 px-4 text-center font-bold text-sky-700">{row.leave_days}</td>
                       <td className="py-3 px-4 text-center">
                         <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-extrabold">
                           {row.total_attended} days
                         </span>
-                      </td>
-                      <td className="py-3 px-4 text-center text-slate-600">
-                        {row.total_late_minutes > 0 ? `${row.total_late_minutes} min` : "0 min"}
                       </td>
                       <td className="py-3 px-4 text-slate-500 text-[11px]">
                         {row.last_check_in
@@ -654,8 +633,7 @@ export default function AttendancePanel() {
                   onChange={(e) => setEditStatus(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
                 >
-                  <option value="Present">Present (On Time)</option>
-                  <option value="Late">Late</option>
+                  <option value="Present">Present</option>
                   <option value="Half Day">Half Day</option>
                   <option value="On Leave">On Leave</option>
                   <option value="Absent">Absent</option>
