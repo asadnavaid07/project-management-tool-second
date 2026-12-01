@@ -273,7 +273,7 @@ const getAllAttendance = async (req, res) => {
         u.job_title,
         u.is_active,
         a.id AS attendance_id,
-        COALESCE(TO_CHAR(a.date, 'YYYY-MM-DD'), $1) AS date,
+        COALESCE(TO_CHAR(a.date, 'YYYY-MM-DD'), TO_CHAR($1::date, 'YYYY-MM-DD')) AS date,
         a.check_in_time,
         a.check_out_time,
         COALESCE(a.status, 'Absent') AS status,
@@ -282,7 +282,7 @@ const getAllAttendance = async (req, res) => {
         COALESCE(a.marked_by, 'system') AS marked_by
       FROM users u
       LEFT JOIN attendance a
-        ON a.user_id = u.id AND a.date = $1::date
+        ON a.user_id = u.id::text AND a.date = $1::date
       WHERE u.is_active = true
       ORDER BY
         CASE COALESCE(a.status, 'Absent')
