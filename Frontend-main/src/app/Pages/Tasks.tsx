@@ -6,7 +6,7 @@ import {
   LayoutGrid, List, Clock, ChevronRight, Filter, Paperclip,
   Upload, Trash2, ExternalLink, Download, FileText, Check,
   AlertTriangle, User, MessageSquare, Eye, ChevronDown, Flag,
-  Briefcase, ArrowRight, ShieldCheck, MoreVertical, RefreshCw, Layers,
+  Briefcase, ArrowRight, ShieldCheck, MoreVertical, RefreshCw, Layers, Edit3, Lock,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
@@ -94,6 +94,16 @@ type Challenge = {
 };
 
 const STATUSES: TaskStatus[] = ["To Do", "In Progress", "Completed"];
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+function getTaskEditState(task: Task, nowMs: number = Date.now()): { canEdit: boolean; minutesLeft: number } {
+  if (!task.created_at) return { canEdit: false, minutesLeft: 0 };
+  const createdMs = new Date(task.created_at).getTime();
+  if (Number.isNaN(createdMs)) return { canEdit: false, minutesLeft: 0 };
+  const remaining = ONE_HOUR_MS - (nowMs - createdMs);
+  if (remaining <= 0) return { canEdit: false, minutesLeft: 0 };
+  return { canEdit: true, minutesLeft: Math.ceil(remaining / 60000) };
+}
 
 const STATUS_CONFIG: Record<TaskStatus, { badge: string; dot: string; border: string; icon: React.ElementType }> = {
   "To Do": {
@@ -178,6 +188,36 @@ export default function Tasks() {
 
   // Task Drawer / Details State
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const openEditTaskModal = (task: Task) => {
+    const { canEdit } = getTaskEditState(task, Date.now());
+    if (!canEdit) {
+      alert("Editing is locked: tasks can only be edited within 1 hour of creation.");
+      return;
+    }
+    setCreateError("");
+    setTaskModalMode("edit");
+    setEditTaskId(task.id);
+    setTaskForm({
+      name: task.name || "",
+      description: task.description || "",
+      projectId: task.project_id || "",
+      assigneeId: task.assignee_id || "",
+      priority: (task.priority as Priority) || "Medium",
+      status: (task.status as TaskStatus) || "To Do",
+      startDate: task.start_date ? new Date(task.start_date).toISOString().split("T")[0] : "",
+      startTime: task.start_time || "09:00",
+      dueDate: task.due_date ? new Date(task.due_date).toISOString().split("T")[0] : "",
+      dueTime: task.due_time || "17:00",
+    });
+    setIsTaskModalOpen(true);
+  };
   const [activeTab, setActiveTab] = useState<"overview" | "workparts" | "submissions" | "attachments" | "challenges">("overview");
 
   // Drawer Sub-data
@@ -1039,7 +1079,39 @@ export default function Tasks() {
                               <span className="text-[11px] text-slate-300">No deadline</span>
                             )}
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
+                              {isManager && (() => {
+                                const editState = getTaskEditState(task, nowTick);
+                                return (
+                                  <div className="flex items-center gap-0.5 mr-0.5" onClick={e => e.stopPropagation()}>
+                                    {editState.canEdit ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditTaskModal(task)}
+                                        className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition-colors cursor-pointer"
+                                        title={`Edit Task (${editState.minutesLeft}m left before lock)`}
+                                      >
+                                        <Edit3 size={13} />
+                                      </button>
+                                    ) : (
+                                      <span
+                                        className="p-1 text-slate-300 cursor-not-allowed"
+                                        title="Editing locked (more than 1 hour since creation)"
+                                      >
+                                        <Lock size={12} />
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteTask(task.id)}
+                                      className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                                      title="Delete Task"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                               <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
                                 task.priority === "High" ? "bg-rose-50 text-rose-600" :
                                 task.priority === "Medium" ? "bg-amber-50 text-amber-600" : "bg-slate-100 text-slate-600"
@@ -1148,13 +1220,40 @@ export default function Tasks() {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right" onClick={e => e.stopPropagation()}>
-                          <button
-                            onClick={() => handleDeleteTask(task.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
-                            title="Delete Task"
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          {isManager ? (
+                            <div className="inline-flex items-center gap-1">
+                              {(() => {
+                                const editState = getTaskEditState(task, nowTick);
+                                return editState.canEdit ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditTaskModal(task)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-all cursor-pointer"
+                                    title={`Edit Task (${editState.minutesLeft}m left before lock)`}
+                                  >
+                                    <Edit3 size={13} /> Edit
+                                  </button>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg cursor-not-allowed"
+                                    title="Editing locked (more than 1 hour since creation)"
+                                  >
+                                    <Lock size={11} /> Locked
+                                  </span>
+                                );
+                              })()}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
+                                title="Delete Task"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-300">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1196,33 +1295,41 @@ export default function Tasks() {
                 <h2 className="text-lg font-bold text-slate-900 leading-snug">{selectedTask.name}</h2>
               </div>
               <div className="flex items-center gap-2">
-                {isManager && (
-                  <button
-                    onClick={() => {
-                      setTaskModalMode("edit");
-                      setEditTaskId(selectedTask.id);
-                      setTaskForm({
-                        name: selectedTask.name || "",
-                        description: (selectedTask as any).description || "",
-                        projectId: selectedTask.project_id || "",
-                        assigneeId: selectedTask.assignee_id || "",
-                        priority: (selectedTask.priority as Priority) || "Medium",
-                        status: (selectedTask.status as TaskStatus) || "To Do",
-                        startDate: selectedTask.start_date ? new Date(selectedTask.start_date).toISOString().split('T')[0] : "",
-                        startTime: selectedTask.start_time || "09:00",
-                        dueDate: selectedTask.due_date ? new Date(selectedTask.due_date).toISOString().split('T')[0] : "",
-                        dueTime: selectedTask.due_time || "17:00",
-                      });
-                      setIsTaskModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 text-xs font-bold bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-lg shadow-sm"
-                  >
-                    Edit Task
-                  </button>
-                )}
+                {isManager && (() => {
+                  const editState = getTaskEditState(selectedTask, nowTick);
+                  return (
+                    <>
+                      {editState.canEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => openEditTaskModal(selectedTask)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-lg shadow-xs cursor-pointer"
+                          title={`Editing locks in ${editState.minutesLeft} minute(s)`}
+                        >
+                          <Edit3 size={13} /> Edit Task ({editState.minutesLeft}m left)
+                        </button>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 rounded-lg cursor-not-allowed"
+                          title="Tasks can only be edited within 1 hour of creation"
+                        >
+                          <Lock size={12} /> Edit Locked
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTask(selectedTask.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
+                        title="Delete Task"
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    </>
+                  );
+                })()}
                 <button
                   onClick={() => setSelectedTask(null)}
-                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-all"
+                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-all cursor-pointer"
                 >
                   <X size={18} />
                 </button>

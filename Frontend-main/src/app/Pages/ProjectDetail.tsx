@@ -7,7 +7,7 @@ import {
   ArrowLeft, Calendar, Clock, Users, CheckCircle2, AlertCircle,
   Circle, FolderKanban, Zap, TrendingUp, MoreHorizontal,
   ChevronRight, Activity, Flag, User, ExternalLink, Layers,
-  UserCheck, UserPlus, Trash2, X, Plus, ShieldCheck
+  UserCheck, UserPlus, Trash2, X, Plus, ShieldCheck, Edit3, Lock
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useProgram } from "@/context/ProgramContext";
@@ -20,9 +20,20 @@ type Project = {
   about_title?: string; program_id?: string;
 };
 type Task = {
-  id: string; name?: string; title?: string; status?: string;
-  priority?: string; due_date?: string; assignee_name?: string; assignee_id?: string;
+  id: string; name?: string; title?: string; description?: string; status?: string;
+  priority?: string; start_date?: string; start_time?: string; due_date?: string; due_time?: string;
+  assignee_name?: string; assignee_id?: string; created_at?: string;
 };
+
+const ONE_HOUR_MS = 60 * 60 * 1000;
+function getProjectTaskEditState(task: Task): { canEdit: boolean; minutesLeft: number } {
+  if (!task.created_at) return { canEdit: false, minutesLeft: 0 };
+  const createdMs = new Date(task.created_at).getTime();
+  if (Number.isNaN(createdMs)) return { canEdit: false, minutesLeft: 0 };
+  const remaining = ONE_HOUR_MS - (Date.now() - createdMs);
+  if (remaining <= 0) return { canEdit: false, minutesLeft: 0 };
+  return { canEdit: true, minutesLeft: Math.ceil(remaining / 60000) };
+}
 
 // â”€â”€â”€ Shared helpers (duplicated from Projects.tsx to keep pages independent) â”€â”€
 const COVER_THEMES = [
@@ -180,6 +191,96 @@ export default function ProjectDetail({ initialProjectId }: ProjectDetailProps =
 
   // Edit Project State
   const [isEditProjectOpen, setIsEditProjectOpen] = useState(false);
+
+  // Edit Task State (1-hour lock)
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [editTaskForm, setEditTaskForm] = useState({
+    name: "",
+    description: "",
+    priority: "Medium",
+    status: "To Do",
+    startDate: "",
+    startTime: "09:00",
+    dueDate: "",
+    dueTime: "17:00",
+  });
+  const [savingTaskEdit, setSavingTaskEdit] = useState(false);
+  const [editTaskError, setEditTaskError] = useState("");
+
+  const openEditProjectTask = (t: Task) => {
+    const { canEdit } = getProjectTaskEditState(t);
+    if (!canEdit) {
+      alert("Editing is locked: tasks can only be edited within 1 hour of creation.");
+      return;
+    }
+    setEditTaskError("");
+    setEditingTask(t);
+    setEditTaskForm({
+      name: t.name || t.title || "",
+      description: t.description || "",
+      priority: t.priority || "Medium",
+      status: t.status || "To Do",
+      startDate: t.start_date ? new Date(t.start_date).toISOString().split("T")[0] : "",
+      startTime: t.start_time || "09:00",
+      dueDate: t.due_date ? new Date(t.due_date).toISOString().split("T")[0] : "",
+      dueTime: t.due_time || "17:00",
+    });
+  };
+
+  const handleEditTaskSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTask) return;
+    if (!editTaskForm.name.trim()) {
+      setEditTaskError("Task title is required.");
+      return;
+    }
+    setSavingTaskEdit(true);
+    setEditTaskError("");
+    try {
+      const res = await fetch(`${API_BASE}/tasks/${editingTask.id}`, {
+        method: "PATCH",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          name: editTaskForm.name.trim(),
+          description: editTaskForm.description.trim() || null,
+          priority: editTaskForm.priority,
+          status: editTaskForm.status,
+          startDate: editTaskForm.startDate || undefined,
+          startTime: editTaskForm.startTime || undefined,
+          dueDate: editTaskForm.dueDate || undefined,
+          dueTime: editTaskForm.dueTime || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || "Failed to update task.");
+      }
+      setEditingTask(null);
+      loadProjectData();
+    } catch (err: any) {
+      setEditTaskError(err.message || "Failed to update task.");
+    } finally {
+      setSavingTaskEdit(false);
+    }
+  };
+
+  const handleDeleteProjectTask = async (taskId: string) => {
+    if (!confirm("Are you sure you want to delete this task and all its associated data?")) return;
+    try {
+      const res = await fetch(`${API_BASE}/tasks/${taskId}`, {
+        method: "DELETE",
+        headers: getHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.message || data.error || "Failed to delete task.");
+        return;
+      }
+      loadProjectData();
+    } catch (err: any) {
+      alert(err.message || "Failed to delete task.");
+    }
+  };
   const [editProjectForm, setEditProjectForm] = useState({
     name: "",
     domain: "",
@@ -805,12 +906,15 @@ export default function ProjectDetail({ initialProjectId }: ProjectDetailProps =
                   <th className="text-left py-2.5 px-4 text-[11px] font-bold uppercase tracking-wider text-gray-400 hidden md:table-cell">Priority</th>
                   <th className="text-left py-2.5 px-4 text-[11px] font-bold uppercase tracking-wider text-gray-400 hidden lg:table-cell">Assigned to</th>
                   <th className="text-left py-2.5 px-4 text-[11px] font-bold uppercase tracking-wider text-gray-400 hidden md:table-cell">Due Date</th>
+                  {isManager && (
+                    <th className="text-right py-2.5 px-6 text-[11px] font-bold uppercase tracking-wider text-gray-400">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {tasks.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-12 text-center text-gray-400 text-sm">
+                    <td colSpan={isManager ? 6 : 5} className="py-12 text-center text-gray-400 text-sm">
                       No tasks yet. Add tasks from the Tasks page.
                     </td>
                   </tr>
@@ -855,6 +959,40 @@ export default function ProjectDetail({ initialProjectId }: ProjectDetailProps =
                           </span>
                         ) : <span className="text-gray-300 text-xs">—</span>}
                       </td>
+                      {isManager && (
+                        <td className="py-3 px-6 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {(() => {
+                              const editState = getProjectTaskEditState(t);
+                              return editState.canEdit ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditProjectTask(t)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                                  title={`Edit Task (${editState.minutesLeft}m left before lock)`}
+                                >
+                                  <Edit3 size={12} /> Edit
+                                </button>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-gray-400 bg-gray-50 border border-gray-200 rounded-lg cursor-not-allowed"
+                                  title="Editing locked (more than 1 hour since creation)"
+                                >
+                                  <Lock size={11} /> Locked
+                                </span>
+                              );
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteProjectTask(t.id)}
+                              className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              title="Delete Task"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -1142,6 +1280,114 @@ export default function ProjectDetail({ initialProjectId }: ProjectDetailProps =
                   className="px-5 py-2 text-sm font-semibold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 cursor-pointer shadow-sm"
                 >
                   {savingAction ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── EDIT TASK MODAL (1-HOUR WINDOW) ── */}
+      {editingTask && (
+        <div className="fixed inset-0 z-50 bg-gray-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-lg overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-gray-900">Edit Task</h3>
+                <p className="text-xs text-gray-500">Editing locks 1 hour after creation</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTask(null)}
+                className="p-1.5 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-lg cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleEditTaskSubmit} className="p-6 space-y-4">
+              {editTaskError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {editTaskError}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Task Title *</label>
+                <input
+                  required
+                  value={editTaskForm.name}
+                  onChange={e => setEditTaskForm({ ...editTaskForm, name: e.target.value })}
+                  className="w-full border border-gray-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Description</label>
+                <textarea
+                  rows={3}
+                  value={editTaskForm.description}
+                  onChange={e => setEditTaskForm({ ...editTaskForm, description: e.target.value })}
+                  className="w-full border border-gray-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-indigo-500 resize-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Priority</label>
+                  <select
+                    value={editTaskForm.priority}
+                    onChange={e => setEditTaskForm({ ...editTaskForm, priority: e.target.value })}
+                    className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="Low">Low</option>
+                    <option value="Medium">Medium</option>
+                    <option value="High">High</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Status</label>
+                  <select
+                    value={editTaskForm.status}
+                    onChange={e => setEditTaskForm({ ...editTaskForm, status: e.target.value })}
+                    className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="To Do">To Do</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="Completed">Completed</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Due Date</label>
+                  <input
+                    type="date"
+                    value={editTaskForm.dueDate}
+                    onChange={e => setEditTaskForm({ ...editTaskForm, dueDate: e.target.value })}
+                    className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wide text-gray-500 mb-1.5">Due Time</label>
+                  <input
+                    type="time"
+                    value={editTaskForm.dueTime}
+                    onChange={e => setEditTaskForm({ ...editTaskForm, dueTime: e.target.value })}
+                    className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingTask(null)}
+                  className="px-4 py-2 text-xs font-bold text-gray-600 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTaskEdit}
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 rounded-xl hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingTaskEdit ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>

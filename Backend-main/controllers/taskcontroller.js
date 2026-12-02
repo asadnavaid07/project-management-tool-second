@@ -419,7 +419,7 @@ const updateTask = async (req, res) => {
 
         // Verify task exists and get project info
         const taskResult = await safeQuery(
-            `SELECT id, project_id, created_by FROM tasks WHERE id = $1`,
+            `SELECT id, project_id, created_by, created_at FROM tasks WHERE id = $1`,
             [taskId]
         );
 
@@ -431,6 +431,19 @@ const updateTask = async (req, res) => {
         }
 
         const taskRecord = taskResult.rows[0];
+
+        // Enforce 1-hour edit lock from task creation
+        const ONE_HOUR_MS = 60 * 60 * 1000;
+        if (taskRecord.created_at) {
+            const elapsedMs = Date.now() - new Date(taskRecord.created_at).getTime();
+            if (elapsedMs > ONE_HOUR_MS) {
+                return res.status(403).json({
+                    success: false,
+                    code: "EDIT_WINDOW_EXPIRED",
+                    message: "Editing is locked. Tasks can only be edited within 1 hour of creation."
+                });
+            }
+        }
         const projectId = taskRecord.project_id;
         const userRole = req.user.role;
         const isExecutive = userRole === 'Executive Manager';
@@ -491,6 +504,8 @@ const updateTask = async (req, res) => {
         if (name !== undefined) {
             updates.push(`name = $${paramIndex++}`);
             values.push(name);
+            updates.push(`title = $${paramIndex++}`);
+            values.push(name);
         }
         if (description !== undefined) {
             updates.push(`description = $${paramIndex++}`);
@@ -506,6 +521,8 @@ const updateTask = async (req, res) => {
         }
         if (assigneeId !== undefined) {
             updates.push(`assignee_id = $${paramIndex++}`);
+            values.push(assigneeId);
+            updates.push(`assigned_to = $${paramIndex++}`);
             values.push(assigneeId);
         }
         if (startDate !== undefined) {
@@ -792,6 +809,12 @@ const deleteTask = async (req, res) => {
                 message: "Task not found."
             });
         }
+
+        // Delete task work parts first (if any)
+        await safeQuery(
+            `DELETE FROM task_work_parts WHERE task_id = $1`,
+            [taskId]
+        ).catch(() => {});
 
         // Delete task submissions first (if any)
         await safeQuery(
