@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useRouter, usePathname } from "next/navigation";
 import { useProgram } from "@/context/ProgramContext";
 import { API_BASE } from "@/lib/api";
+import AzanWidget from "./AzanWidget";
 
 interface NotificationItem {
   id: string;
@@ -614,6 +615,9 @@ export default function TopBar() {
               className="w-48 xl:w-64 bg-gray-50 border border-gray-200 text-sm rounded-lg pl-8 pr-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 focus:bg-white transition-all placeholder:text-gray-400"
             />
           </div>
+
+          {/* Auto-Azan & Prayer Times Widget (only active while logged in) */}
+          {user?.id && <AzanWidget />}
 
           {/* Attendance Status Pill & Quick History */}
           {myAttendance?.today && (
