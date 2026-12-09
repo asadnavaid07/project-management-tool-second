@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { useProgram } from "@/context/ProgramContext";
 import { API_BASE } from "@/lib/api";
+import AnnouncementSlider from "../Components/AnnouncementSlider";
 
 type Project = {
   id: string; name: string; status?: string; progress?: number;
@@ -405,6 +406,9 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* ── Live Announcements Slider ── */}
+      <AnnouncementSlider />
 
       {/* ── Header / Program Banner ── */}
       {selectedProgram ? (

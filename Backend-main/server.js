@@ -113,6 +113,7 @@ app.use("/api/program-tasks", programTaskRoutes);
 app.use("/api/daily-updates", require("./routes/dailyUpdateRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
 app.use("/api/attendance", require("./routes/attendanceRoutes"));
+app.use("/api/announcements", require("./routes/announcementRoutes"));
 // ============================================================
 // 404 HANDLER
 // ============================================================

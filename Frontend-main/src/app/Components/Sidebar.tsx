@@ -17,6 +17,7 @@ import {
   Briefcase,
   X,
   Sparkles,
+  Megaphone,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -49,6 +50,7 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
       { label: "Reports & Audits", href: "/reports", icon: BarChart3 },
       { label: "Team Performance", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
+      { label: "Announcements", href: "/announcements", icon: Megaphone },
     ],
   },
 ];
@@ -76,6 +78,7 @@ const MEMBER_NAV_GROUPS: NavGroup[] = [
       { label: "My Schedule", href: "/schedule", icon: CalendarDays },
       { label: "My Velocity & Stats", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
+      { label: "Announcements", href: "/announcements", icon: Megaphone },
     ],
   },
 ];
