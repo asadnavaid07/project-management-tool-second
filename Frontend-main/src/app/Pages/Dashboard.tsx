@@ -371,7 +371,7 @@ export default function Dashboard() {
 
       {/* ── Top Role Switcher / Indicator (For Managers who also have assigned tasks) ── */}
       {isManager && (
-        <div className="flex items-center justify-between bg-white border border-slate-200/90 rounded-2xl p-2.5 shadow-sm">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-slate-200/90 rounded-2xl p-2.5 shadow-sm">
           <div className="flex items-center gap-2 px-2">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
               <ShieldCheck size={14} className="text-indigo-600" /> View Mode:

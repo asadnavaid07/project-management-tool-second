@@ -483,50 +483,50 @@ export default function TopBar() {
 
   return (
     <>
-      <header className="h-14 bg-white border-b border-gray-100 flex items-center justify-between px-4 sm:px-6 gap-3 sm:gap-4 sticky top-0 z-20">
+      <header className="h-14 bg-white border-b border-gray-100 flex items-center justify-between px-3 sm:px-6 gap-2 sm:gap-4 sticky top-0 z-20">
         {/* Left side: Mobile Toggle + Page Title & Global Program/Team Switcher */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event("toggleSidebar"))}
-            className="md:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+            className="md:hidden p-1.5 -ml-1 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer flex-shrink-0"
             aria-label="Toggle Navigation"
           >
             <Menu size={19} />
           </button>
 
-          <h1 className="text-[15px] font-bold text-gray-900 whitespace-nowrap">{title}</h1>
+          <h1 className="text-[14px] sm:text-[15px] font-bold text-gray-900 truncate">{title}</h1>
 
-          <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+          <div className="h-4 w-px bg-slate-200 hidden sm:block flex-shrink-0" />
 
           {/* Program Scope: Fixed assigned program for members, interactive scope selector for managers */}
           {!isManager ? (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 text-xs font-semibold text-indigo-900 shadow-xs" title="Assigned Program">
+            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 text-xs font-semibold text-indigo-900 shadow-xs min-w-0" title="Assigned Program">
               <div className="w-4 h-4 rounded bg-indigo-600 text-white flex items-center justify-center text-[9px] font-black flex-shrink-0">
                 {selectedProgram?.code || (selectedProgram?.name ? selectedProgram.name.substring(0, 4).toUpperCase() : "QARC")}
               </div>
-              <span className="truncate max-w-[220px] font-semibold text-indigo-950">
+              <span className="truncate max-w-[140px] lg:max-w-[220px] font-semibold text-indigo-950">
                 {selectedProgram ? selectedProgram.name : "QUANTUM AGENTIC RESEARCH CENTER"}
               </span>
             </div>
           ) : (
-            <div ref={teamMenuRef} className="relative">
+            <div ref={teamMenuRef} className="relative min-w-0">
               <button
                 onClick={() => setTeamMenuOpen((o) => !o)}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-xs font-semibold text-slate-700 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-xs font-semibold text-slate-700 transition-all cursor-pointer max-w-[140px] sm:max-w-[210px]"
                 title="Scope entire platform by Team / Program"
               >
-                <div className="w-4 h-4 rounded bg-indigo-600 text-white flex items-center justify-center text-[9px] font-black">
+                <div className="w-4 h-4 rounded bg-indigo-600 text-white flex items-center justify-center text-[9px] font-black flex-shrink-0">
                   {selectedProgram ? selectedProgram.code || selectedProgram.name[0] : "★"}
                 </div>
-                <span className="truncate max-w-[170px]">
-                  {selectedProgram ? selectedProgram.name : "All Programs & Teams"}
+                <span className="truncate">
+                  {selectedProgram ? selectedProgram.name : "All Programs"}
                 </span>
-                <ChevronDown size={12} className="text-slate-400 ml-0.5" />
+                <ChevronDown size={12} className="text-slate-400 flex-shrink-0" />
               </button>
 
               {teamMenuOpen && (
-                <div className="absolute left-0 mt-1.5 w-72 bg-white rounded-2xl shadow-xl border border-slate-200/90 py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-0 sm:right-auto mt-1.5 sm:w-72 bg-white rounded-2xl shadow-xl border border-slate-200/90 py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                   <div className="px-3.5 py-2 border-b border-slate-100">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Select Team / Program Scope
@@ -801,7 +801,7 @@ export default function TopBar() {
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+              <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 mt-2 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
                 {/* Header */}
                 <div className="px-4 py-3 bg-gradient-to-r from-slate-50 to-indigo-50/30 border-b border-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-2">

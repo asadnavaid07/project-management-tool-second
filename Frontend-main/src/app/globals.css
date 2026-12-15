@@ -6,6 +6,14 @@
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  max-width: 100vw;
+  overflow-x: hidden;
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -14,6 +22,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background: #f8f8f7;
   color: #1a1a1a;
+}
+
+/* Smooth momentum touch scrolling for tables & drawers on iOS/Android */
+.overflow-x-auto,
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Scrollbar */
@@ -41,4 +55,11 @@ input:focus, select:focus, textarea:focus, button:focus-visible {
 /* Smooth transitions everywhere */
 a, button {
   transition: all 0.15s ease;
+}
+
+/* Mobile responsive layout safeguards */
+@media (max-width: 767px) {
+  input, select, textarea {
+    font-size: 16px !important; /* Prevents iOS Safari auto-zoom on form input focus */
+  }
 }

@@ -361,7 +361,7 @@ export default function AzanWidget() {
           <button
             type="button"
             onClick={() => setOpen((o) => !o)}
-            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
               open
                 ? "bg-emerald-50 border-emerald-300 text-emerald-800"
                 : azanEnabled
@@ -371,11 +371,11 @@ export default function AzanWidget() {
             title="Prayer Times & Auto-Azan"
           >
             {azanEnabled ? (
-              <Volume2 size={12} className="text-emerald-600" />
+              <Volume2 size={13} className="text-emerald-600" />
             ) : (
-              <VolumeX size={12} className="text-slate-400" />
+              <VolumeX size={13} className="text-slate-400" />
             )}
-            <span>
+            <span className="hidden md:inline">
               {nextPrayer ? `${nextPrayer.name} ${nextPrayer.time}` : "Prayer Times"}
             </span>
           </button>
@@ -383,7 +383,7 @@ export default function AzanWidget() {
 
         {/* Prayer Times Dropdown */}
         {open && (
-          <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 mt-2 sm:w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-4 py-3 bg-gradient-to-r from-emerald-50 to-teal-50/50 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
@@ -488,7 +488,7 @@ export default function AzanWidget() {
 
       {/* Floating Azan Prayer Time Banner */}
       {activePrayerBanner && (
-        <div className="fixed bottom-5 left-5 z-50 bg-gradient-to-r from-emerald-900 to-teal-900 text-white rounded-2xl shadow-2xl border border-emerald-500/40 p-4 max-w-sm w-full animate-in slide-in-from-bottom-4 fade-in duration-200">
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:right-auto sm:left-5 z-50 bg-gradient-to-r from-emerald-900 to-teal-900 text-white rounded-2xl shadow-2xl border border-emerald-500/40 p-4 sm:max-w-sm animate-in slide-in-from-bottom-4 fade-in duration-200">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center flex-shrink-0">
