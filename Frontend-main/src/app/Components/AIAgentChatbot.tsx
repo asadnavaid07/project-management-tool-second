@@ -456,14 +456,14 @@ const AIAgentChatbot: React.FC<AIAgentChatbotProps> = ({ isOpen, onClose }) => {
       className={`fixed z-[200] transition-all duration-300 ease-in-out ${
         isMaximized
           ? "inset-0 bottom-0 right-0 w-full h-full max-w-full"
-          : "bottom-8 right-8 w-[480px] max-w-[calc(100vw-2rem)]"
+          : "inset-x-2 bottom-20 top-16 md:inset-auto md:bottom-6 md:right-6 md:w-[460px] md:max-w-[calc(100vw-2rem)]"
       }`}
     >
       <div
-        className={`flex bg-white shadow-xl overflow-hidden ${
+        className={`flex bg-white shadow-2xl overflow-hidden ${
           isMaximized
             ? "h-full w-full rounded-none border-0"
-            : "h-[580px] max-h-[calc(100vh-8rem)] rounded-lg border border-gray-200"
+            : "h-full md:h-[580px] md:max-h-[calc(100dvh-6rem)] rounded-2xl md:rounded-xl border border-gray-200"
         }`}
       >
         {/* Sidebar */}

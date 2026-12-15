@@ -629,7 +629,7 @@ export default function TopBar() {
                   setAttendanceOpen((o) => !o);
                   if (!attendanceOpen) fetchMyAttendance();
                 }}
-                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer ${
                   myAttendance.today.status === "Late"
                     ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100/70"
                     : "bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100/70"
@@ -637,12 +637,12 @@ export default function TopBar() {
                 title="Today's Attendance (click to view history or check out)"
               >
                 <span
-                  className={`w-2 h-2 rounded-full ${
+                  className={`w-2 h-2 rounded-full flex-shrink-0 ${
                     myAttendance.today.status === "Late" ? "bg-amber-500" : "bg-emerald-500"
                   }`}
                 />
-                <Clock size={12} />
-                <span>
+                <Clock size={12} className="hidden sm:block" />
+                <span className="hidden sm:inline">
                   In{" "}
                   {myAttendance.today.check_in_time
                     ? new Intl.DateTimeFormat("en-US", {
@@ -653,10 +653,11 @@ export default function TopBar() {
                       }).format(new Date(myAttendance.today.check_in_time))
                     : "Marked"}
                 </span>
+                <span className="sm:hidden">In</span>
               </button>
 
               {attendanceOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 mt-2 sm:w-80 bg-white rounded-2xl shadow-2xl border border-slate-200/90 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-4 py-3 bg-gradient-to-r from-emerald-50/70 to-indigo-50/40 border-b border-slate-100 flex items-center justify-between">
                     <div>
                       <p className="text-xs font-bold text-slate-900">My Attendance</p>
@@ -1035,9 +1036,9 @@ export default function TopBar() {
         </div>
       </header>
 
-      {/* Live Floating Toast Popups (Top-Right) */}
+      {/* Live Floating Toast Popups */}
       {activeToasts.length > 0 && (
-        <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none">
           {activeToasts.map((toast) => (
             <div
               key={toast.id}

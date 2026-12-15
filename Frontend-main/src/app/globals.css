@@ -30,6 +30,15 @@ body {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Hide scrollbars cleanly for swipeable tab strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
@@ -57,9 +66,28 @@ a, button {
   transition: all 0.15s ease;
 }
 
-/* Mobile responsive layout safeguards */
+/* Comprehensive Mobile Responsiveness Safeguards (< 768px) */
 @media (max-width: 767px) {
+  /* Prevent iOS Safari auto-zoom when tapping inputs */
   input, select, textarea {
-    font-size: 16px !important; /* Prevents iOS Safari auto-zoom on form input focus */
+    font-size: 16px !important;
+  }
+
+  /* Compact outer page padding on small phones so cards & tables have maximum width */
+  main > div {
+    padding-left: 0.875rem !important;
+    padding-right: 0.875rem !important;
+    padding-top: 1rem !important;
+  }
+
+  /* Ensure every modal overlay scrolls cleanly and never clips on small phones */
+  .fixed.inset-0 > div {
+    max-height: 92dvh;
+    overflow-y: auto;
+  }
+
+  /* Ensure tables never break page width */
+  table {
+    max-width: 100%;
   }
 }

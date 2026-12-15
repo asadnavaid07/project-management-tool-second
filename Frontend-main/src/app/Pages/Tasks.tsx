@@ -996,13 +996,13 @@ export default function Tasks() {
 
       {/* ── KANBAN BOARD VIEW ── */}
       {view === "board" && (
-        <div className="flex gap-4 overflow-x-auto pb-6 -mx-6 px-6 lg:-mx-8 lg:px-8 min-h-[620px] items-start">
+        <div className="flex gap-3.5 sm:gap-4 overflow-x-auto snap-x snap-mandatory pb-6 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 min-h-[520px] items-start">
           {STATUSES.map(colStatus => {
             const colTasks = filteredTasks.filter(t => t.status === colStatus || (colStatus === "Completed" && (t.status as any) === "Done"));
             const conf = STATUS_CONFIG[colStatus] || STATUS_CONFIG["Completed"];
 
             return (
-              <div key={colStatus} className="flex-1 min-w-[300px] max-w-[380px] bg-slate-50/75 border border-slate-200/80 rounded-2xl p-3.5 flex flex-col max-h-[820px]">
+              <div key={colStatus} className="flex-1 min-w-[85vw] sm:min-w-[300px] max-w-[380px] snap-center bg-slate-50/75 border border-slate-200/80 rounded-2xl p-3.5 flex flex-col max-h-[820px]">
                 {/* Column Title */}
                 <div className="flex items-center justify-between px-1.5 py-1 mb-3">
                   <div className="flex items-center gap-2">
@@ -1337,7 +1337,7 @@ export default function Tasks() {
             </div>
 
             {/* Tab Navigation */}
-            <div className="flex border-b border-slate-200 px-5 text-xs font-bold bg-white">
+            <div className="flex border-b border-slate-200 px-3 sm:px-5 text-xs font-bold bg-white overflow-x-auto whitespace-nowrap no-scrollbar">
               {[
                 { key: "overview", label: "Overview" },
                 { key: "workparts", label: `Work Parts (${workParts.length})` },
