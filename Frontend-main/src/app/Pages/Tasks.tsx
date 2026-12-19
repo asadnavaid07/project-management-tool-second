@@ -164,6 +164,7 @@ export default function Tasks() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [projectFilter, setProjectFilter] = useState<string>("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
+  const [memberFilter, setMemberFilter] = useState<string>("all");
 
   // Create / Edit Task Modal State
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -830,10 +831,15 @@ export default function Tasks() {
       const matchesStatus = statusFilter === "all" || t.status === statusFilter;
       const matchesProject = projectFilter === "all" || t.project_id === projectFilter;
       const matchesPriority = priorityFilter === "all" || t.priority === priorityFilter;
+      const matchesMember =
+        memberFilter === "all" ||
+        (memberFilter === "unassigned"
+          ? !t.assignee_id
+          : String(t.assignee_id) === String(memberFilter));
 
-      return matchesSearch && matchesStatus && matchesProject && matchesPriority;
+      return matchesSearch && matchesStatus && matchesProject && matchesPriority && matchesMember;
     });
-  }, [tasks, projects, search, statusFilter, projectFilter, priorityFilter, selectedProgram, getProjectProgram]);
+  }, [tasks, projects, search, statusFilter, projectFilter, priorityFilter, memberFilter, selectedProgram, getProjectProgram]);
 
   // Overall Task Statistics
   const taskStats = useMemo(() => {
@@ -978,6 +984,19 @@ export default function Tasks() {
             <option value="High">High Priority</option>
             <option value="Medium">Medium Priority</option>
             <option value="Low">Low Priority</option>
+          </select>
+
+          {/* Member Filter */}
+          <select
+            value={memberFilter}
+            onChange={e => setMemberFilter(e.target.value)}
+            className="text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-3 py-2 outline-none cursor-pointer"
+          >
+            <option value="all">All Members</option>
+            <option value="unassigned">Unassigned</option>
+            {members.map(m => (
+              <option key={m.id} value={m.id}>{m.full_name}</option>
+            ))}
           </select>
 
           {/* Status Filter */}
