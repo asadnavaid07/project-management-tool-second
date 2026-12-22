@@ -490,25 +490,40 @@ export default function VouchersPage() {
   if (!isAdminOrChairman) {
     return (
       <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden text-center">
-          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-6 py-10 text-white relative overflow-hidden">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center mx-auto mb-4">
-              <Clock size={30} className="text-indigo-300" />
+        <div className="w-full max-w-lg bg-white rounded-3xl border border-slate-200/90 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] overflow-hidden text-center">
+          {/* Branded Executive Header */}
+          <div className="bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0f172a] px-6 sm:px-8 pt-8 pb-9 text-white relative overflow-hidden">
+            <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-indigo-500/20 blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
+
+            <div className="relative z-10 flex flex-col items-center">
+              <div className="w-16 h-16 rounded-2xl bg-white p-1.5 shadow-xl ring-4 ring-white/10 mb-3.5 flex items-center justify-center">
+                <img
+                  src="/arg-logo.jpg"
+                  alt="Al Rahim Group"
+                  className="w-full h-full object-contain rounded-xl"
+                />
+              </div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.26em] text-indigo-200/90">
+                Al Rahim Group
+              </p>
+              <span className="mt-2.5 inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-200 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
+                <Clock size={11} /> Coming Soon
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-3">
+                COMING SOON
+              </h1>
+              <p className="text-xs text-slate-300 mt-1.5">
+                Vouchers &amp; Cheques E-Approval System
+              </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.2em] text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full mb-3">
-              Under Rollout
-            </span>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
-              COMING SOON
-            </h1>
-            <p className="text-xs text-slate-300 mt-2">
-              Vouchers &amp; Cheques E-Approval System
-            </p>
           </div>
 
-          <div className="p-6 sm:p-8 space-y-4">
-            <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-5 text-left space-y-2">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">
+          <div className="h-1 bg-gradient-to-r from-indigo-500 via-emerald-400 to-indigo-500" />
+
+          <div className="p-6 sm:p-8 space-y-5">
+            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 text-left space-y-2.5">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-indigo-600">
                 Note from Asad Navaid
               </p>
               <p className="text-sm text-slate-700 leading-relaxed">
@@ -516,9 +531,14 @@ export default function VouchersPage() {
                 disabled for general access while final testing and setup are underway. It
                 will be activated for everyone shortly.
               </p>
-              <p className="text-xs font-bold text-slate-900 pt-1">
+              <p className="text-xs font-extrabold text-slate-900 pt-1">
                 — Asad Navaid
               </p>
+            </div>
+
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <ShieldCheck size={13} className="text-emerald-600" />
+              <span>Al Rahim Group • Executive Finance Vault</span>
             </div>
           </div>
         </div>
@@ -529,18 +549,38 @@ export default function VouchersPage() {
   if (!pinUnlocked) {
     return (
       <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
-          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-6 py-7 text-center text-white">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center mx-auto mb-3.5">
-              <Lock size={26} className="text-emerald-300" />
+        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200/90 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.2)] overflow-hidden">
+          {/* Branded Executive Header */}
+          <div className="bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0f172a] px-6 pt-8 pb-7 text-center text-white relative overflow-hidden">
+            <div className="absolute -top-14 -right-14 w-44 h-44 rounded-full bg-indigo-500/20 blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-14 -left-14 w-44 h-44 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
+
+            <div className="relative z-10 flex flex-col items-center">
+              <div className="w-16 h-16 rounded-2xl bg-white p-1.5 shadow-xl ring-4 ring-white/10 mb-3 flex items-center justify-center">
+                <img
+                  src="/arg-logo.jpg"
+                  alt="Al Rahim Group"
+                  className="w-full h-full object-contain rounded-xl"
+                />
+              </div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.26em] text-indigo-200/90">
+                Al Rahim Group
+              </p>
+              <h1 className="text-xl font-black tracking-tight text-white mt-1.5">
+                Executive Finance Vault
+              </h1>
+              <p className="text-xs text-slate-300 mt-1 max-w-xs">
+                Enter your security PIN to access confidential Vouchers, Cheques &amp; E-Stamping.
+              </p>
+              <span className="mt-3 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-200 bg-emerald-500/15 border border-emerald-400/25 px-2.5 py-1 rounded-full">
+                <Lock size={10} /> Protected Access
+              </span>
             </div>
-            <h1 className="text-lg font-extrabold tracking-tight">Vouchers Vault Locked</h1>
-            <p className="text-xs text-slate-300 mt-1">
-              Enter the security PIN code to access Vouchers &amp; Cheques.
-            </p>
           </div>
 
-          <form onSubmit={handleUnlockVouchers} className="p-6 space-y-4">
+          <div className="h-1 bg-gradient-to-r from-indigo-500 via-emerald-400 to-indigo-500" />
+
+          <form onSubmit={handleUnlockVouchers} className="p-6 sm:p-7 space-y-5">
             {gateError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold text-center">
                 {gateError}
@@ -548,7 +588,7 @@ export default function VouchersPage() {
             )}
 
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5 text-center uppercase tracking-wider">
+              <label className="block text-[11px] font-extrabold text-slate-600 mb-2 text-center uppercase tracking-[0.16em]">
                 Security PIN Code (4–6 digits)
               </label>
               <input
@@ -560,22 +600,24 @@ export default function VouchersPage() {
                 value={gatePin}
                 onChange={(e) => setGatePin(e.target.value.replace(/\D/g, ""))}
                 placeholder="••••"
-                className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-[0.5em] bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+                style={{ outline: "none" }}
+                className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-[0.55em] text-slate-900 bg-slate-50 border-2 border-slate-200 rounded-2xl transition-all focus:bg-white focus:border-indigo-600 focus:ring-4 focus:ring-indigo-500/15 placeholder:text-slate-300"
               />
             </div>
 
             <button
               type="submit"
               disabled={gateBusy}
-              className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm shadow-indigo-200 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
             >
               <KeyRound size={16} />
-              {gateBusy ? "Verifying PIN..." : "Unlock Vouchers Tab"}
+              {gateBusy ? "Verifying Security PIN..." : "Unlock Finance Vault"}
             </button>
 
-            <p className="text-[11px] text-slate-400 text-center">
-              Protected for all users. PIN is required every time this tab is opened.
-            </p>
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
+              <ShieldCheck size={13} className="text-emerald-600" />
+              <span>PIN required on every visit • Encrypted Audit Trail</span>
+            </div>
           </form>
         </div>
       </div>
