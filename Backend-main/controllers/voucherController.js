@@ -1,6 +1,8 @@
+const fs = require("fs");
+const path = require("path");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
-const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
+const { PDFDocument, StandardFonts, rgb, degrees } = require("pdf-lib");
 const pool = require("../config/db");
 const { createNotification } = require("./notificationController");
 
@@ -643,7 +645,7 @@ const numberToWords = (num) => {
 };
 
 /* =========================================================
-   HELPER: Generate Official Al Rahim Group Voucher PDF
+   HELPER: Generate Executive Al Rahim Group Voucher PDF
 ========================================================= */
 const generateVoucherPdf = async ({
   docType,
@@ -671,293 +673,516 @@ const generateVoucherPdf = async ({
   const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
-  const navy = rgb(0.06, 0.09, 0.16);
-  const indigo = rgb(0.31, 0.27, 0.9);
-  const slate = rgb(0.35, 0.4, 0.48);
-  const border = rgb(0.84, 0.87, 0.91);
-  const lightBg = rgb(0.96, 0.97, 0.99);
+  // Palette
+  const navy = rgb(0.055, 0.09, 0.165);      // #0e172a
+  const indigo = rgb(0.31, 0.275, 0.898);    // #4f46e5
+  const emerald = rgb(0.02, 0.48, 0.34);     // #057a57
+  const gold = rgb(0.85, 0.65, 0.13);        // #d9a621
+  const slate = rgb(0.39, 0.45, 0.55);       // #64748b
+  const ink = rgb(0.11, 0.14, 0.2);          // #1c2433
+  const border = rgb(0.85, 0.88, 0.92);
+  const softBg = rgb(0.968, 0.975, 0.988);
+  const zebraBg = rgb(0.985, 0.988, 0.996);
 
-  // Outer Frame
+  const margin = 30;
+  const contentW = width - margin * 2;
+  const innerX = margin + 16;
+  const innerW = contentW - 32;
+
+  const drawRightText = (text, rightX, yPos, size, font, color) => {
+    const clean = safe(text);
+    const tw = font.widthOfTextAtSize(clean, size);
+    page.drawText(clean, { x: rightX - tw, y: yPos, size, font, color });
+  };
+
+  // Subtle diagonal corporate watermark
+  page.drawText("AL RAHIM GROUP", {
+    x: 115,
+    y: 280,
+    size: 50,
+    font: fontBold,
+    color: rgb(0.93, 0.94, 0.97),
+    rotate: degrees(34),
+  });
+
+  // Outer double border frame
   page.drawRectangle({
-    x: 28,
-    y: 28,
-    width: width - 56,
-    height: height - 56,
-    borderColor: border,
+    x: margin,
+    y: margin,
+    width: contentW,
+    height: height - margin * 2,
+    borderColor: rgb(0.76, 0.8, 0.86),
     borderWidth: 1.2,
   });
-
-  // Top Header Band
   page.drawRectangle({
-    x: 28,
-    y: height - 118,
-    width: width - 56,
-    height: 90,
+    x: margin + 3,
+    y: margin + 3,
+    width: contentW - 6,
+    height: height - margin * 2 - 6,
+    borderColor: rgb(0.9, 0.92, 0.95),
+    borderWidth: 0.6,
+  });
+
+  // ── HEADER BAND ──
+  const headerH = 104;
+  const headerY = height - margin - headerH;
+  page.drawRectangle({
+    x: margin,
+    y: headerY,
+    width: contentW,
+    height: headerH,
     color: navy,
   });
+  // Double accent bar (Indigo + Gold)
   page.drawRectangle({
-    x: 28,
-    y: height - 122,
-    width: width - 56,
+    x: margin,
+    y: headerY - 4,
+    width: contentW,
     height: 4,
     color: indigo,
   });
-
-  page.drawText("AL RAHIM GROUP", {
-    x: 48,
-    y: height - 68,
-    size: 20,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText("OFFICIAL FINANCE & ACCOUNTS VOUCHER", {
-    x: 48,
-    y: height - 86,
-    size: 9,
-    font: fontRegular,
-    color: rgb(0.75, 0.8, 0.92),
-  });
-
-  // Doc Type Pill on right
-  page.drawText(safe(docType).toUpperCase(), {
-    x: width - 210,
-    y: height - 66,
-    size: 13,
-    font: fontBold,
-    color: rgb(0.75, 0.82, 1),
-  });
-  page.drawText(safe(`No: ${voucherNo}`), {
-    x: width - 210,
-    y: height - 84,
-    size: 10.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText(safe(`Date: ${paymentDate || new Date().toISOString().split("T")[0]}`), {
-    x: width - 210,
-    y: height - 100,
-    size: 9,
-    font: fontRegular,
-    color: rgb(0.8, 0.84, 0.92),
-  });
-
-  // Meta Info Grid
-  let curY = height - 150;
-  const drawField = (label, val, xPos, yPos, w = 240) => {
-    page.drawRectangle({
-      x: xPos,
-      y: yPos - 26,
-      width: w,
-      height: 36,
-      color: lightBg,
-      borderColor: border,
-      borderWidth: 0.7,
-    });
-    page.drawText(safe(label).toUpperCase(), {
-      x: xPos + 10,
-      y: yPos - 1,
-      size: 6.8,
-      font: fontBold,
-      color: slate,
-    });
-    page.drawText(safe(val).slice(0, 40), {
-      x: xPos + 10,
-      y: yPos - 16,
-      size: 10,
-      font: fontBold,
-      color: navy,
-    });
-  };
-
-  drawField("Payee / Paid To", payeeName, 48, curY, 244);
-  drawField("Company / Program", companyProgram || "General / Head Office", 304, curY, 244);
-  curY -= 48;
-  drawField("Payment Method", paymentMethod || "Bank Transfer", 48, curY, 244);
-  drawField("Bank / Cheque / Ref #", bankRef || "-", 304, curY, 244);
-
-  // Line Items Table
-  curY -= 66;
   page.drawRectangle({
-    x: 48,
-    y: curY - 22,
-    width: width - 96,
-    height: 24,
-    color: navy,
-  });
-  page.drawText("#", { x: 58, y: curY - 14, size: 8.5, font: fontBold, color: rgb(1, 1, 1) });
-  page.drawText("PARTICULARS / DESCRIPTION", {
-    x: 84,
-    y: curY - 14,
-    size: 8.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText(safe(`AMOUNT (${currency})`), {
-    x: width - 155,
-    y: curY - 14,
-    size: 8.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
+    x: margin,
+    y: headerY - 6,
+    width: contentW,
+    height: 2,
+    color: gold,
   });
 
-  curY -= 22;
-  const rows = items && items.length > 0 ? items : [{ description: notes || `${docType} payment to ${payeeName}`, amount: totalAmount }];
-
-  rows.slice(0, 12).forEach((item, idx) => {
-    const rowH = 28;
-    page.drawRectangle({
-      x: 48,
-      y: curY - rowH,
-      width: width - 96,
-      height: rowH,
-      color: idx % 2 === 0 ? rgb(1, 1, 1) : lightBg,
-      borderColor: border,
-      borderWidth: 0.6,
-    });
-    page.drawText(String(idx + 1), {
-      x: 58,
-      y: curY - 18,
-      size: 9,
-      font: fontRegular,
-      color: slate,
-    });
-    page.drawText(safe(item.description || "-").slice(0, 62), {
-      x: 84,
-      y: curY - 18,
-      size: 9.2,
-      font: fontRegular,
-      color: navy,
-    });
-    page.drawText(
-      Number(item.amount || 0).toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }),
-      {
-        x: width - 155,
-        y: curY - 18,
-        size: 9.2,
-        font: fontBold,
-        color: navy,
-      }
-    );
-    curY -= rowH;
-  });
-
-  // Total Row
-  const totalH = 34;
+  // White rounded frame holding Al Rahim Group Logo
+  const logoBoxSize = 62;
+  const logoBoxX = innerX;
+  const logoBoxY = headerY + (headerH - logoBoxSize) / 2;
   page.drawRectangle({
-    x: 48,
-    y: curY - totalH,
-    width: width - 96,
-    height: totalH,
-    color: rgb(0.93, 0.94, 1),
-    borderColor: indigo,
-    borderWidth: 1,
+    x: logoBoxX,
+    y: logoBoxY,
+    width: logoBoxSize,
+    height: logoBoxSize,
+    color: rgb(1, 1, 1),
+    borderColor: gold,
+    borderWidth: 1.2,
   });
-  page.drawText("TOTAL AMOUNT", {
-    x: 84,
-    y: curY - 21,
-    size: 10.5,
-    font: fontBold,
-    color: indigo,
-  });
-  page.drawText(
-    safe(
-      `${currency} ${Number(totalAmount || 0).toLocaleString("en-US", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })}`
-    ),
-    {
-      x: width - 185,
-      y: curY - 21,
-      size: 12,
-      font: fontBold,
-      color: navy,
+
+  try {
+    const logoCandidates = [
+      path.join(__dirname, "../assets/arg-logo.jpg"),
+      path.join(process.cwd(), "assets/arg-logo.jpg"),
+      path.join(process.cwd(), "Backend-main/assets/arg-logo.jpg"),
+    ];
+    const logoPath = logoCandidates.find((p) => fs.existsSync(p));
+    if (logoPath) {
+      const logoBytes = fs.readFileSync(logoPath);
+      const logoImg = await pdfDoc.embedJpg(logoBytes);
+      const maxDim = logoBoxSize - 8;
+      const ratio = Math.min(maxDim / logoImg.width, maxDim / logoImg.height);
+      const lw = logoImg.width * ratio;
+      const lh = logoImg.height * ratio;
+      page.drawImage(logoImg, {
+        x: logoBoxX + (logoBoxSize - lw) / 2,
+        y: logoBoxY + (logoBoxSize - lh) / 2,
+        width: lw,
+        height: lh,
+      });
     }
-  );
-  curY -= totalH + 22;
-
-  // Amount in Words
-  page.drawRectangle({
-    x: 48,
-    y: curY - 30,
-    width: width - 96,
-    height: 36,
-    color: lightBg,
-    borderColor: border,
-    borderWidth: 0.7,
-  });
-  page.drawText("AMOUNT IN WORDS:", {
-    x: 58,
-    y: curY - 6,
-    size: 7.2,
-    font: fontBold,
-    color: slate,
-  });
-  page.drawText(safe(`${currency} ${numberToWords(totalAmount)} Only`).slice(0, 82), {
-    x: 58,
-    y: curY - 21,
-    size: 9.5,
-    font: fontBold,
-    color: navy,
-  });
-
-  if (notes && items && items.length > 0) {
-    curY -= 54;
-    page.drawText("NOTES / REMARKS:", {
-      x: 48,
-      y: curY,
-      size: 7.5,
+  } catch {
+    // Logo optional fallback
+    page.drawText("ARG", {
+      x: logoBoxX + 16,
+      y: logoBoxY + 24,
+      size: 14,
       font: fontBold,
-      color: slate,
-    });
-    page.drawText(safe(notes).slice(0, 95), {
-      x: 48,
-      y: curY - 14,
-      size: 9,
-      font: fontRegular,
       color: navy,
     });
   }
 
-  // Signature Boxes (Bottom area — leaves space above bottom-right for Chairman E-Stamp)
-  const sigY = 148;
-  const sigLabels = ["Prepared By", "Checked By (Finance)", "Approved By (Chairman)"];
-  const sigSub = [safe(preparedByName || "Staff Member"), "Signature & Date", "E-Stamp Area"];
-  sigLabels.forEach((label, i) => {
-    const sx = 48 + i * 172;
-    page.drawLine({
-      start: { x: sx, y: sigY },
-      end: { x: sx + 148, y: sigY },
-      thickness: 0.8,
+  // Company Title beside logo
+  const titleX = logoBoxX + logoBoxSize + 14;
+  page.drawText("AL RAHIM GROUP", {
+    x: titleX,
+    y: headerY + 60,
+    size: 19,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText("FINANCE & ACCOUNTS DEPARTMENT", {
+    x: titleX,
+    y: headerY + 44,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(0.92, 0.78, 0.42),
+  });
+  page.drawText("Official Computer-Generated Financial Voucher", {
+    x: titleX,
+    y: headerY + 30,
+    size: 7.5,
+    font: fontRegular,
+    color: rgb(0.75, 0.8, 0.9),
+  });
+
+  // Right-aligned Voucher Summary Box inside Header
+  const rightX = width - margin - 16;
+  const badgeW = 162;
+  const badgeX = rightX - badgeW;
+  page.drawRectangle({
+    x: badgeX,
+    y: headerY + 14,
+    width: badgeW,
+    height: 76,
+    color: rgb(0.11, 0.16, 0.27),
+    borderColor: rgb(0.32, 0.39, 0.56),
+    borderWidth: 0.8,
+  });
+  page.drawRectangle({
+    x: badgeX,
+    y: headerY + 70,
+    width: badgeW,
+    height: 20,
+    color: indigo,
+  });
+  const docLabel = safe(docType).toUpperCase().slice(0, 22);
+  const docLabelW = fontBold.widthOfTextAtSize(docLabel, 8.8);
+  page.drawText(docLabel, {
+    x: badgeX + (badgeW - docLabelW) / 2,
+    y: headerY + 76.5,
+    size: 8.8,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+
+  page.drawText("VOUCHER NO.", {
+    x: badgeX + 10,
+    y: headerY + 56,
+    size: 6.2,
+    font: fontBold,
+    color: rgb(0.65, 0.72, 0.85),
+  });
+  drawRightText(voucherNo, badgeX + badgeW - 10, headerY + 55, 9.2, fontBold, rgb(1, 1, 1));
+
+  page.drawLine({
+    start: { x: badgeX + 10, y: headerY + 47 },
+    end: { x: badgeX + badgeW - 10, y: headerY + 47 },
+    thickness: 0.5,
+    color: rgb(0.25, 0.31, 0.44),
+  });
+
+  const displayDate = paymentDate || new Date().toISOString().split("T")[0];
+  page.drawText("DATE", {
+    x: badgeX + 10,
+    y: headerY + 35,
+    size: 6.2,
+    font: fontBold,
+    color: rgb(0.65, 0.72, 0.85),
+  });
+  drawRightText(displayDate, badgeX + badgeW - 10, headerY + 35, 8.5, fontBold, rgb(1, 1, 1));
+
+  page.drawText("STATUS", {
+    x: badgeX + 10,
+    y: headerY + 21,
+    size: 6.2,
+    font: fontBold,
+    color: rgb(0.65, 0.72, 0.85),
+  });
+  drawRightText("PENDING APPROVAL", badgeX + badgeW - 10, headerY + 21, 7, fontBold, rgb(0.98, 0.78, 0.3));
+
+  // ── METADATA GRID ──
+  let curY = headerY - 24;
+  const colGap = 12;
+  const halfW = (innerW - colGap) / 2;
+
+  const drawMetaCard = (label, value, xPos, yTop, w) => {
+    const cardH = 38;
+    page.drawRectangle({
+      x: xPos,
+      y: yTop - cardH,
+      width: w,
+      height: cardH,
+      color: softBg,
+      borderColor: border,
+      borderWidth: 0.7,
+    });
+    page.drawRectangle({
+      x: xPos,
+      y: yTop - cardH,
+      width: 3,
+      height: cardH,
+      color: indigo,
+    });
+    page.drawText(safe(label).toUpperCase(), {
+      x: xPos + 10,
+      y: yTop - 12,
+      size: 6.5,
+      font: fontBold,
       color: slate,
     });
-    page.drawText(label, {
-      x: sx,
-      y: sigY - 13,
+    page.drawText(safe(value || "-").slice(0, 38), {
+      x: xPos + 10,
+      y: yTop - 27,
+      size: 9.8,
+      font: fontBold,
+      color: ink,
+    });
+  };
+
+  drawMetaCard("Payee / Paid To", payeeName, innerX, curY, halfW);
+  drawMetaCard("Company / Program", companyProgram || "General / Head Office", innerX + halfW + colGap, curY, halfW);
+  curY -= 48;
+  drawMetaCard("Payment Method", paymentMethod || "Bank Transfer", innerX, curY, halfW);
+  drawMetaCard("Bank / Cheque / Ref #", bankRef || "N/A", innerX + halfW + colGap, curY, halfW);
+  curY -= 48;
+  drawMetaCard("Prepared By", preparedByName || "Staff Member", innerX, curY, halfW);
+  drawMetaCard("Currency", currency, innerX + halfW + colGap, curY, halfW);
+
+  // ── ITEMIZED PARTICULARS TABLE ──
+  curY -= 58;
+  page.drawText("PAYMENT PARTICULARS & BREAKDOWN", {
+    x: innerX,
+    y: curY + 7,
+    size: 7.5,
+    font: fontBold,
+    color: slate,
+  });
+
+  const tblHeaderH = 26;
+  page.drawRectangle({
+    x: innerX,
+    y: curY - tblHeaderH,
+    width: innerW,
+    height: tblHeaderH,
+    color: navy,
+  });
+  page.drawText("#", {
+    x: innerX + 12,
+    y: curY - 16.5,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText("DESCRIPTION / PARTICULARS", {
+    x: innerX + 38,
+    y: curY - 16.5,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  drawRightText(`AMOUNT (${currency})`, innerX + innerW - 14, curY - 16.5, 8.2, fontBold, rgb(1, 1, 1));
+
+  curY -= tblHeaderH;
+  const rows =
+    items && items.length > 0
+      ? items
+      : [{ description: notes || `${docType} payment to ${payeeName}`, amount: totalAmount }];
+
+  rows.slice(0, 10).forEach((item, idx) => {
+    const rowH = 28;
+    page.drawRectangle({
+      x: innerX,
+      y: curY - rowH,
+      width: innerW,
+      height: rowH,
+      color: idx % 2 === 0 ? rgb(1, 1, 1) : zebraBg,
+      borderColor: border,
+      borderWidth: 0.6,
+    });
+    page.drawText(String(idx + 1).padStart(2, "0"), {
+      x: innerX + 12,
+      y: curY - 18,
       size: 8.5,
       font: fontBold,
-      color: navy,
+      color: slate,
     });
-    page.drawText(sigSub[i].slice(0, 26), {
-      x: sx,
-      y: sigY - 25,
-      size: 7.5,
+    page.drawText(safe(item.description || "-").slice(0, 66), {
+      x: innerX + 38,
+      y: curY - 18,
+      size: 9.2,
+      font: fontRegular,
+      color: ink,
+    });
+    const amtText = Number(item.amount || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    drawRightText(amtText, innerX + innerW - 14, curY - 18, 9.5, fontBold, ink);
+    curY -= rowH;
+  });
+
+  // Total Payable Banner
+  const totalH = 38;
+  page.drawRectangle({
+    x: innerX,
+    y: curY - totalH,
+    width: innerW,
+    height: totalH,
+    color: rgb(0.93, 0.94, 1),
+    borderColor: indigo,
+    borderWidth: 1.1,
+  });
+  page.drawRectangle({
+    x: innerX + innerW - 180,
+    y: curY - totalH,
+    width: 180,
+    height: totalH,
+    color: navy,
+  });
+  page.drawText("TOTAL PAYABLE AMOUNT", {
+    x: innerX + 14,
+    y: curY - 23,
+    size: 9.5,
+    font: fontBold,
+    color: indigo,
+  });
+  const totalFormatted = `${currency} ${Number(totalAmount || 0).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+  drawRightText(totalFormatted, innerX + innerW - 14, curY - 23.5, 12, fontBold, rgb(1, 1, 1));
+  curY -= totalH + 18;
+
+  // Amount in Words Box
+  const wordsH = 40;
+  page.drawRectangle({
+    x: innerX,
+    y: curY - wordsH,
+    width: innerW,
+    height: wordsH,
+    color: rgb(0.94, 0.99, 0.96),
+    borderColor: rgb(0.7, 0.89, 0.79),
+    borderWidth: 0.8,
+  });
+  page.drawRectangle({
+    x: innerX,
+    y: curY - wordsH,
+    width: 4,
+    height: wordsH,
+    color: emerald,
+  });
+  page.drawText("AMOUNT IN WORDS", {
+    x: innerX + 14,
+    y: curY - 13,
+    size: 6.8,
+    font: fontBold,
+    color: emerald,
+  });
+  page.drawText(safe(`${currency} ${numberToWords(totalAmount)} Only`).slice(0, 82), {
+    x: innerX + 14,
+    y: curY - 29,
+    size: 9.8,
+    font: fontBold,
+    color: ink,
+  });
+  curY -= wordsH + 14;
+
+  // Notes / Remarks Box
+  if (notes) {
+    const notesH = 38;
+    page.drawRectangle({
+      x: innerX,
+      y: curY - notesH,
+      width: innerW,
+      height: notesH,
+      color: softBg,
+      borderColor: border,
+      borderWidth: 0.6,
+    });
+    page.drawText("NOTES / NARRATION", {
+      x: innerX + 12,
+      y: curY - 13,
+      size: 6.5,
+      font: fontBold,
+      color: slate,
+    });
+    page.drawText(safe(notes).slice(0, 96), {
+      x: innerX + 12,
+      y: curY - 27,
+      size: 8.8,
+      font: fontRegular,
+      color: ink,
+    });
+  }
+
+  // ── AUTHORIZATION & E-STAMP BOXES (BOTTOM) ──
+  const boxTopY = 166;
+  const boxH = 88;
+  const sigGap = 10;
+  const sigW = (innerW - sigGap * 2) / 3;
+
+  const sigCols = [
+    { title: "PREPARED BY", sub: safe(preparedByName || "Staff Member").slice(0, 24), hint: "Submitted electronically" },
+    { title: "CHECKED BY (FINANCE)", sub: "Accounts / Finance", hint: "Signature & Date" },
+    { title: "APPROVED BY (CHAIRMAN)", sub: "Official E-Stamp Seal", hint: "Apply E-Stamp here" },
+  ];
+
+  sigCols.forEach((col, i) => {
+    const bx = innerX + i * (sigW + sigGap);
+    page.drawRectangle({
+      x: bx,
+      y: boxTopY - boxH,
+      width: sigW,
+      height: boxH,
+      color: i === 2 ? rgb(0.96, 0.995, 0.975) : rgb(1, 1, 1),
+      borderColor: i === 2 ? emerald : border,
+      borderWidth: i === 2 ? 1 : 0.7,
+    });
+    page.drawRectangle({
+      x: bx,
+      y: boxTopY - 18,
+      width: sigW,
+      height: 18,
+      color: i === 2 ? emerald : softBg,
+    });
+    page.drawText(col.title, {
+      x: bx + 8,
+      y: boxTopY - 12,
+      size: 6.4,
+      font: fontBold,
+      color: i === 2 ? rgb(1, 1, 1) : slate,
+    });
+
+    if (i < 2) {
+      page.drawLine({
+        start: { x: bx + 12, y: boxTopY - 56 },
+        end: { x: bx + sigW - 12, y: boxTopY - 56 },
+        thickness: 0.7,
+        color: slate,
+      });
+    }
+    page.drawText(col.sub, {
+      x: bx + 10,
+      y: boxTopY - 68,
+      size: 7.4,
+      font: fontBold,
+      color: ink,
+    });
+    page.drawText(col.hint, {
+      x: bx + 10,
+      y: boxTopY - 79,
+      size: 6.3,
       font: fontRegular,
       color: slate,
     });
   });
 
-  // Footer
-  page.drawText("System-Generated by Al Rahim Group Project Intelligence Portal • Pending Chairman E-Stamp Approval", {
-    x: 48,
-    y: 44,
-    size: 7,
+  // ── CORPORATE FOOTER ──
+  page.drawLine({
+    start: { x: innerX, y: 60 },
+    end: { x: innerX + innerW, y: 60 },
+    thickness: 0.6,
+    color: border,
+  });
+  page.drawText("AL RAHIM GROUP  |  Project Intelligence & Finance Portal  |  Confidential Document", {
+    x: innerX,
+    y: 46,
+    size: 6.8,
     font: fontRegular,
     color: slate,
   });
+  drawRightText(
+    `Generated: ${formatPKTDateTime(new Date())} PKT`,
+    innerX + innerW,
+    46,
+    6.8,
+    fontRegular,
+    slate
+  );
 
   const pdfBytes = await pdfDoc.save();
   return Buffer.from(pdfBytes);
