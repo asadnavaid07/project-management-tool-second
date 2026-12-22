@@ -1,0 +1,1277 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  FileCheck2,
+  Upload,
+  ShieldCheck,
+  Lock,
+  CheckCircle2,
+  Clock,
+  AlertTriangle,
+  XCircle,
+  Ban,
+  Search,
+  RefreshCw,
+  Download,
+  Eye,
+  X,
+  Settings,
+  Stamp,
+  History,
+  FileText,
+  KeyRound,
+  Check,
+} from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { useProgram } from "@/context/ProgramContext";
+import { API_BASE } from "@/lib/api";
+
+interface VoucherItem {
+  id: string;
+  doc_type: string;
+  voucher_no: string;
+  payee_name: string;
+  amount: string | number;
+  currency: string;
+  company_program?: string;
+  payment_date?: string | null;
+  notes?: string;
+  status: string;
+  original_file_name: string;
+  original_mime_type: string;
+  original_file_size?: number;
+  stamped_file_name?: string;
+  stamped_sha256?: string;
+  verification_code?: string;
+  stamp_position?: string;
+  stamped_by_name?: string;
+  stamped_at?: string;
+  decision_comment?: string;
+  void_reason?: string;
+  uploaded_by_name?: string;
+  uploaded_by_email?: string;
+  created_at: string;
+  has_stamped_file?: boolean;
+}
+
+interface AuditLogItem {
+  id: string;
+  action: string;
+  actor_name?: string;
+  actor_role?: string;
+  comment?: string;
+  created_at: string;
+}
+
+const DOC_TYPES = [
+  "Payment Voucher",
+  "Cheque",
+  "Petty Cash",
+  "Bank Transfer",
+  "Invoice",
+  "Purchase Order",
+];
+
+const CURRENCIES = ["PKR", "USD", "AED", "SAR", "EUR", "GBP"];
+
+const STAMP_POSITIONS = [
+  { key: "bottom-right", label: "Bottom Right" },
+  { key: "bottom-left", label: "Bottom Left" },
+  { key: "top-right", label: "Top Right" },
+  { key: "top-left", label: "Top Left" },
+  { key: "center", label: "Center" },
+];
+
+function getToken(): string {
+  if (typeof window === "undefined") return "";
+  return localStorage.getItem("token") || localStorage.getItem("accessToken") || "";
+}
+
+function getAuthOnlyHeaders(): HeadersInit {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function getJsonHeaders(): HeadersInit {
+  const token = getToken();
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+function StatusBadge({ status }: { status: string }) {
+  switch (status) {
+    case "Approved":
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <CheckCircle2 size={11} /> Approved
+        </span>
+      );
+    case "Revision Requested":
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+          <AlertTriangle size={11} /> Revision
+        </span>
+      );
+    case "Rejected":
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+          <XCircle size={11} /> Rejected
+        </span>
+      );
+    case "Voided":
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-300">
+          <Ban size={11} /> Voided
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+          <Clock size={11} /> Pending Review
+        </span>
+      );
+  }
+}
+
+export default function VouchersPage() {
+  const { user } = useAuth();
+  const { programs } = useProgram();
+
+  const roleLower = (user?.role || "").toLowerCase();
+  const isAdminOrChairman = roleLower.includes("admin") || roleLower.includes("chairman");
+
+  const [activeTab, setActiveTab] = useState<"queue" | "upload" | "settings">(
+    isAdminOrChairman ? "queue" : "upload"
+  );
+
+  // Sync default tab once user loads
+  useEffect(() => {
+    if (user && !isAdminOrChairman) {
+      setActiveTab("upload");
+    }
+  }, [user, isAdminOrChairman]);
+
+  // Upload Form State
+  const [uploadForm, setUploadForm] = useState({
+    doc_type: "Payment Voucher",
+    voucher_no: "",
+    payee_name: "",
+    amount: "",
+    currency: "PKR",
+    company_program: "",
+    payment_date: new Date().toISOString().split("T")[0],
+    notes: "",
+  });
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [uploadReceipt, setUploadReceipt] = useState<{
+    voucher_no: string;
+    doc_type: string;
+    status: string;
+    created_at: string;
+  } | null>(null);
+
+  // Admin Queue State
+  const [vouchers, setVouchers] = useState<VoucherItem[]>([]);
+  const [summary, setSummary] = useState({
+    total: 0,
+    pending: 0,
+    approved: 0,
+    revision: 0,
+    rejected: 0,
+    voided: 0,
+    approvedAmountPKR: 0,
+  });
+  const [loadingList, setLoadingList] = useState(false);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [docTypeFilter, setDocTypeFilter] = useState("All");
+
+  // Review Modal State
+  const [selectedVoucher, setSelectedVoucher] = useState<VoucherItem | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [previewMode, setPreviewMode] = useState<"original" | "stamped">("original");
+  const [stampPosition, setStampPosition] = useState("bottom-right");
+  const [approvalPin, setApprovalPin] = useState("");
+  const [decisionComment, setDecisionComment] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [actionSuccess, setActionSuccess] = useState("");
+
+  // Stamp Settings State
+  const [stampLabel, setStampLabel] = useState("Al Rahim Group — Chairman Approved");
+  const [stampPreviewUrl, setStampPreviewUrl] = useState<string | null>(null);
+  const [newStampFile, setNewStampFile] = useState<File | null>(null);
+  const [newPin, setNewPin] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsMsg, setSettingsMsg] = useState("");
+
+  const fetchVouchers = useCallback(async () => {
+    if (!isAdminOrChairman) return;
+    setLoadingList(true);
+    try {
+      const qs = new URLSearchParams();
+      if (statusFilter !== "All") qs.set("status", statusFilter);
+      if (docTypeFilter !== "All") qs.set("docType", docTypeFilter);
+      if (search.trim()) qs.set("search", search.trim());
+      const res = await fetch(`${API_BASE}/vouchers?${qs.toString()}`, {
+        headers: getAuthOnlyHeaders(),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success) {
+        setVouchers(data.vouchers || []);
+        if (data.summary) setSummary(data.summary);
+      }
+    } catch (err) {
+      console.error("Failed to fetch vouchers:", err);
+    } finally {
+      setLoadingList(false);
+    }
+  }, [isAdminOrChairman, statusFilter, docTypeFilter, search]);
+
+  const fetchStampSettings = useCallback(async () => {
+    if (!isAdminOrChairman) return;
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/stamp-settings`, {
+        headers: getAuthOnlyHeaders(),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.success && data.settings) {
+        setStampLabel(data.settings.label || "Al Rahim Group — Chairman Approved");
+        setStampPreviewUrl(data.settings.stampPreviewUrl || null);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [isAdminOrChairman]);
+
+  useEffect(() => {
+    if (isAdminOrChairman && activeTab === "queue") {
+      fetchVouchers();
+    }
+    if (isAdminOrChairman && activeTab === "settings") {
+      fetchStampSettings();
+    }
+  }, [isAdminOrChairman, activeTab, fetchVouchers, fetchStampSettings]);
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUploadError("");
+    setUploadReceipt(null);
+
+    if (!selectedFile) {
+      setUploadError("Please attach a PDF or scanned image (PNG/JPG).");
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", selectedFile);
+      fd.append("doc_type", uploadForm.doc_type);
+      fd.append("voucher_no", uploadForm.voucher_no.trim());
+      fd.append("payee_name", uploadForm.payee_name.trim());
+      fd.append("amount", uploadForm.amount);
+      fd.append("currency", uploadForm.currency);
+      fd.append("company_program", uploadForm.company_program);
+      fd.append("payment_date", uploadForm.payment_date);
+      fd.append("notes", uploadForm.notes.trim());
+
+      const res = await fetch(`${API_BASE}/vouchers/upload`, {
+        method: "POST",
+        headers: getAuthOnlyHeaders(),
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to upload voucher.");
+      }
+
+      setUploadReceipt(data.reference);
+      setUploadForm({
+        doc_type: "Payment Voucher",
+        voucher_no: "",
+        payee_name: "",
+        amount: "",
+        currency: "PKR",
+        company_program: "",
+        payment_date: new Date().toISOString().split("T")[0],
+        notes: "",
+      });
+      setSelectedFile(null);
+      if (isAdminOrChairman) {
+        fetchVouchers();
+      }
+    } catch (err: any) {
+      setUploadError(err.message || "Failed to upload voucher.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const openReviewModal = async (v: VoucherItem) => {
+    setSelectedVoucher(v);
+    setAuditLogs([]);
+    setPreviewMode(v.has_stamped_file ? "stamped" : "original");
+    setStampPosition(v.stamp_position || "bottom-right");
+    setApprovalPin("");
+    setDecisionComment("");
+    setActionError("");
+    setActionSuccess("");
+
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/${v.id}`, {
+        headers: getAuthOnlyHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success) {
+          setSelectedVoucher(data.voucher);
+          setAuditLogs(data.auditLogs || []);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleApproveAndStamp = async () => {
+    if (!selectedVoucher) return;
+    if (!approvalPin.trim()) {
+      setActionError("Please enter the 4–6 digit Chairman Approval PIN to apply the E-Stamp.");
+      return;
+    }
+    setActionBusy(true);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/${selectedVoucher.id}/approve`, {
+        method: "POST",
+        headers: getJsonHeaders(),
+        body: JSON.stringify({
+          pin: approvalPin.trim(),
+          stampPosition,
+          comment: decisionComment.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to approve voucher.");
+
+      setActionSuccess(`Approved & E-Stamped! Verification ID: ${data.verificationCode}`);
+      setApprovalPin("");
+      await openReviewModal({ ...selectedVoucher, status: "Approved", has_stamped_file: true });
+      setPreviewMode("stamped");
+      fetchVouchers();
+    } catch (err: any) {
+      setActionError(err.message || "Failed to approve voucher.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleDecision = async (action: "revision" | "reject" | "void") => {
+    if (!selectedVoucher) return;
+    if (!decisionComment.trim()) {
+      setActionError(
+        action === "void"
+          ? "Please enter a reason for voiding this voucher."
+          : `Please enter a comment before marking as ${action === "revision" ? "Revision Requested" : "Rejected"}.`
+      );
+      return;
+    }
+    setActionBusy(true);
+    setActionError("");
+    setActionSuccess("");
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/${selectedVoucher.id}/${action}`, {
+        method: "POST",
+        headers: getJsonHeaders(),
+        body: JSON.stringify(
+          action === "void"
+            ? { reason: decisionComment.trim() }
+            : { comment: decisionComment.trim() }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Action failed.");
+
+      setActionSuccess(data.message || "Updated.");
+      await openReviewModal(selectedVoucher);
+      fetchVouchers();
+    } catch (err: any) {
+      setActionError(err.message || "Action failed.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsMsg("");
+    try {
+      const fd = new FormData();
+      fd.append("label", stampLabel.trim());
+      if (newPin.trim()) fd.append("newPin", newPin.trim());
+      if (newStampFile) fd.append("stampImage", newStampFile);
+
+      const res = await fetch(`${API_BASE}/vouchers/stamp-settings`, {
+        method: "POST",
+        headers: getAuthOnlyHeaders(),
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Failed to save settings.");
+
+      setSettingsMsg("E-Stamp settings & Approval PIN saved successfully!");
+      setNewPin("");
+      setNewStampFile(null);
+      fetchStampSettings();
+    } catch (err: any) {
+      setSettingsMsg(`Error: ${err.message || "Failed to save"}`);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const tokenParam = encodeURIComponent(getToken());
+
+  return (
+    <div className="p-4 sm:p-6 lg:p-8 max-w-[1500px] mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200/70 px-2.5 py-1 rounded-md">
+            <ShieldCheck size={12} /> Confidential Finance Vault
+          </span>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight mt-1.5">
+            Vouchers &amp; Cheques E-Approval
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {isAdminOrChairman
+              ? "Review submitted vouchers & cheques, apply tamper-proof Chairman E-Stamps, and audit approvals."
+              : "Submit payment vouchers or cheques securely for Chairman review and E-Stamping."}
+          </p>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs flex-wrap">
+          {isAdminOrChairman && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("queue")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === "queue"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <FileCheck2 size={13} /> Review Queue ({summary.pending})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab("upload")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === "upload"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            <Upload size={13} /> Upload Voucher
+          </button>
+          {isAdminOrChairman && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("settings")}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === "settings"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Settings size={13} /> E-Stamp &amp; PIN
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ════════════════ TAB 1: UPLOAD VOUCHER (ALL USERS) ════════════════ */}
+      {activeTab === "upload" && (
+        <div className="max-w-3xl mx-auto space-y-5">
+          {/* Privacy Notice */}
+          <div className="bg-indigo-50/80 border border-indigo-200 rounded-2xl p-4 flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0">
+              <Lock size={16} />
+            </div>
+            <div>
+              <h3 className="text-xs font-extrabold text-indigo-950 uppercase tracking-wide">
+                Strict Confidentiality Enabled
+              </h3>
+              <p className="text-xs text-indigo-800/90 mt-0.5 leading-relaxed">
+                Any team member can upload a voucher, cheque, or invoice here. Once submitted,{" "}
+                <strong>all vouchers are strictly visible only to Admin / Chairman</strong> for review,
+                digital E-Stamping, and archiving.
+              </p>
+            </div>
+          </div>
+
+          {uploadReceipt && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 flex items-start gap-3.5 shadow-xs">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
+                <CheckCircle2 size={20} />
+              </div>
+              <div className="flex-1">
+                <h4 className="text-sm font-extrabold text-emerald-950">
+                  Submitted Successfully for Chairman Approval!
+                </h4>
+                <p className="text-xs text-emerald-800 mt-1">
+                  <strong>{uploadReceipt.doc_type}</strong> #{uploadReceipt.voucher_no} has been sent
+                  securely to Admin / Chairman with an instant alert.
+                </p>
+                <p className="text-[11px] text-emerald-700 mt-1.5 font-semibold">
+                  Status: Pending Review • You will be notified once it is approved or reviewed.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <form
+            onSubmit={handleUploadSubmit}
+            className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4"
+          >
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 pb-3 border-b border-slate-100">
+              <Upload size={16} className="text-indigo-600" /> Submit Voucher / Cheque
+            </h2>
+
+            {uploadError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                {uploadError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Document Type *
+                </label>
+                <select
+                  value={uploadForm.doc_type}
+                  onChange={(e) => setUploadForm({ ...uploadForm, doc_type: e.target.value })}
+                  className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                >
+                  {DOC_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Voucher / Cheque No. *
+                </label>
+                <input
+                  required
+                  value={uploadForm.voucher_no}
+                  onChange={(e) => setUploadForm({ ...uploadForm, voucher_no: e.target.value })}
+                  placeholder="e.g., PV-2026-0412 or CHQ-4821"
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Payee Name *
+                </label>
+                <input
+                  required
+                  value={uploadForm.payee_name}
+                  onChange={(e) => setUploadForm({ ...uploadForm, payee_name: e.target.value })}
+                  placeholder="Person or vendor receiving payment"
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Amount *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={uploadForm.amount}
+                    onChange={(e) => setUploadForm({ ...uploadForm, amount: e.target.value })}
+                    placeholder="250000"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Currency
+                  </label>
+                  <select
+                    value={uploadForm.currency}
+                    onChange={(e) => setUploadForm({ ...uploadForm, currency: e.target.value })}
+                    className="w-full px-2 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Company / Program
+                </label>
+                <select
+                  value={uploadForm.company_program}
+                  onChange={(e) =>
+                    setUploadForm({ ...uploadForm, company_program: e.target.value })
+                  }
+                  className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                >
+                  <option value="">General / Head Office</option>
+                  {programs.map((p) => (
+                    <option key={p.id} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Payment Date
+                </label>
+                <input
+                  type="date"
+                  value={uploadForm.payment_date}
+                  onChange={(e) => setUploadForm({ ...uploadForm, payment_date: e.target.value })}
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Notes / Purpose (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={uploadForm.notes}
+                onChange={(e) => setUploadForm({ ...uploadForm, notes: e.target.value })}
+                placeholder="Brief payment reason or supporting reference..."
+                className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500 resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Attach PDF or Scanned Image (PNG / JPG, max 15MB) *
+              </label>
+              <label className="flex flex-col items-center justify-center w-full border-2 border-dashed border-slate-300 hover:border-indigo-400 bg-slate-50/70 hover:bg-indigo-50/30 rounded-2xl p-6 cursor-pointer transition-colors text-center">
+                <FileText size={24} className="text-indigo-500 mb-1.5" />
+                {selectedFile ? (
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">{selectedFile.name}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {(selectedFile.size / 1024).toFixed(1)} KB • Tap to replace
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-xs font-bold text-slate-700">
+                      Click to upload Voucher / Cheque scan
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">PDF, PNG, or JPG supported</p>
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept="application/pdf,image/png,image/jpeg,image/jpg"
+                  className="hidden"
+                  onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                disabled={uploading}
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm shadow-indigo-200 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShieldCheck size={16} />
+                {uploading ? "Uploading Securely..." : "Submit Voucher for Chairman Approval"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ════════════════ TAB 2: ADMIN / CHAIRMAN REVIEW QUEUE ════════════════ */}
+      {isAdminOrChairman && activeTab === "queue" && (
+        <div className="space-y-5">
+          {/* KPI Summary */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[11px] font-bold uppercase text-slate-400">Total Submitted</p>
+              <p className="text-2xl font-black text-slate-900 mt-1">{summary.total}</p>
+            </div>
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[11px] font-bold uppercase text-indigo-700">Pending Review</p>
+              <p className="text-2xl font-black text-indigo-900 mt-1">{summary.pending}</p>
+            </div>
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[11px] font-bold uppercase text-emerald-700">Approved &amp; Stamped</p>
+              <p className="text-2xl font-black text-emerald-900 mt-1">{summary.approved}</p>
+            </div>
+            <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 shadow-xs">
+              <p className="text-[11px] font-bold uppercase text-amber-700">Revision / Rejected</p>
+              <p className="text-2xl font-black text-amber-900 mt-1">
+                {summary.revision + summary.rejected}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs col-span-2 lg:col-span-1">
+              <p className="text-[11px] font-bold uppercase text-slate-400">Approved (PKR)</p>
+              <p className="text-xl font-black text-emerald-700 mt-1 truncate">
+                {summary.approvedAmountPKR.toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by voucher #, payee, uploader, verify ID..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                value={docTypeFilter}
+                onChange={(e) => setDocTypeFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer"
+              >
+                <option value="All">All Types</option>
+                {DOC_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer"
+              >
+                <option value="All">All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Revision Requested">Revision Requested</option>
+                <option value="Rejected">Rejected</option>
+                <option value="Voided">Voided</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={fetchVouchers}
+                className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl cursor-pointer"
+                title="Refresh"
+              >
+                <RefreshCw size={14} className={loadingList ? "animate-spin" : ""} />
+              </button>
+            </div>
+          </div>
+
+          {/* Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-4">Voucher / Cheque</th>
+                    <th className="py-3 px-4">Payee</th>
+                    <th className="py-3 px-4">Amount</th>
+                    <th className="py-3 px-4">Uploaded By</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {loadingList ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                        Loading vouchers...
+                      </td>
+                    </tr>
+                  ) : vouchers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                        No vouchers found.
+                      </td>
+                    </tr>
+                  ) : (
+                    vouchers.map((v) => (
+                      <tr key={v.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-slate-900">#{v.voucher_no}</p>
+                          <p className="text-[11px] text-slate-400">
+                            {v.doc_type}
+                            {v.verification_code ? ` • ${v.verification_code}` : ""}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-800">{v.payee_name}</p>
+                          <p className="text-[11px] text-slate-400 truncate max-w-[180px]">
+                            {v.company_program || "General"}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 font-extrabold text-slate-900 whitespace-nowrap">
+                          {v.currency} {Number(v.amount || 0).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-slate-700">{v.uploaded_by_name}</p>
+                          <p className="text-[10px] text-slate-400">
+                            {new Date(v.created_at).toLocaleDateString()}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusBadge status={v.status} />
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openReviewModal(v)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition-colors cursor-pointer"
+                          >
+                            {v.status === "Pending" ? (
+                              <>
+                                <Stamp size={12} /> Review &amp; Stamp
+                              </>
+                            ) : (
+                              <>
+                                <Eye size={12} /> View Details
+                              </>
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ════════════════ TAB 3: E-STAMP & PIN SETTINGS (ADMIN / CHAIRMAN) ════════════════ */}
+      {isAdminOrChairman && activeTab === "settings" && (
+        <div className="max-w-xl mx-auto">
+          <form
+            onSubmit={handleSaveSettings}
+            className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5"
+          >
+            <div className="pb-3 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <Stamp size={18} className="text-emerald-600" /> Official E-Stamp &amp; Approval PIN
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Only Admin / Chairman can configure the E-Stamp seal and the PIN required to approve vouchers.
+              </p>
+            </div>
+
+            {settingsMsg && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold border ${
+                  settingsMsg.startsWith("Error")
+                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}
+              >
+                {settingsMsg}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Stamp Organization Label
+              </label>
+              <input
+                value={stampLabel}
+                onChange={(e) => setStampLabel(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                Custom Stamp / Signature Image (Optional PNG/JPG)
+              </label>
+              {stampPreviewUrl && (
+                <div className="mb-3 p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-center">
+                  <img src={stampPreviewUrl} alt="Current E-Stamp" className="max-h-24 object-contain" />
+                </div>
+              )}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/jpg"
+                onChange={(e) => setNewStampFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+              />
+              <p className="text-[11px] text-slate-400 mt-1">
+                If no custom image is uploaded, the system uses the official vector{" "}
+                <strong>APPROVED &amp; E-STAMPED</strong> seal with dynamic date &amp; Verification ID.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <KeyRound size={13} className="text-indigo-600" /> Change Chairman Approval PIN (4–6 digits)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+                placeholder="Leave blank to keep current PIN (default: 1234)"
+                className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Check size={15} /> {savingSettings ? "Saving..." : "Save E-Stamp Settings"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ════════════════ MODAL: REVIEW & E-STAMP ════════════════ */}
+      {selectedVoucher && isAdminOrChairman && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[94dvh] flex flex-col overflow-hidden">
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-extrabold text-slate-900">
+                    {selectedVoucher.doc_type} #{selectedVoucher.voucher_no}
+                  </span>
+                  <StatusBadge status={selectedVoucher.status} />
+                  <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                    {selectedVoucher.currency} {Number(selectedVoucher.amount || 0).toLocaleString()}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Payee: <strong className="text-slate-700">{selectedVoucher.payee_name}</strong> •
+                  Uploaded by {selectedVoucher.uploaded_by_name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedVoucher(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-0 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+              {/* Left: Document Preview */}
+              <div className="lg:col-span-7 p-4 bg-slate-100/80 flex flex-col gap-3 min-h-[380px]">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="inline-flex bg-white p-1 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("original")}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                        previewMode === "original"
+                          ? "bg-indigo-600 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Original Upload
+                    </button>
+                    {selectedVoucher.has_stamped_file && (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewMode("stamped")}
+                        className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
+                          previewMode === "stamped"
+                            ? "bg-emerald-600 text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        E-Stamped PDF
+                      </button>
+                    )}
+                  </div>
+
+                  <a
+                    href={`${API_BASE}/vouchers/${selectedVoucher.id}/file/${
+                      previewMode === "stamped" && selectedVoucher.has_stamped_file
+                        ? "stamped"
+                        : "original"
+                    }?download=1&token=${tokenParam}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700"
+                  >
+                    <Download size={13} /> Download
+                  </a>
+                </div>
+
+                <div className="flex-1 bg-white rounded-xl border border-slate-200 overflow-hidden min-h-[320px] flex items-center justify-center">
+                  {previewMode === "stamped" && selectedVoucher.has_stamped_file ? (
+                    <iframe
+                      src={`${API_BASE}/vouchers/${selectedVoucher.id}/file/stamped?token=${tokenParam}`}
+                      className="w-full h-[460px] border-0"
+                      title="Stamped Voucher PDF"
+                    />
+                  ) : String(selectedVoucher.original_mime_type || "").includes("pdf") ? (
+                    <iframe
+                      src={`${API_BASE}/vouchers/${selectedVoucher.id}/file/original?token=${tokenParam}`}
+                      className="w-full h-[460px] border-0"
+                      title="Original Voucher PDF"
+                    />
+                  ) : (
+                    <img
+                      src={`${API_BASE}/vouchers/${selectedVoucher.id}/file/original?token=${tokenParam}`}
+                      alt={selectedVoucher.original_file_name}
+                      className="max-h-[460px] w-auto object-contain p-2"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Approval Actions & Audit Trail */}
+              <div className="lg:col-span-5 p-5 space-y-5 overflow-y-auto">
+                {actionError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                    {actionError}
+                  </div>
+                )}
+                {actionSuccess && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                    {actionSuccess}
+                  </div>
+                )}
+
+                {/* Details */}
+                <div className="bg-slate-50 rounded-xl border border-slate-200/80 p-3.5 text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Program / Company</span>
+                    <span className="font-bold text-slate-800">
+                      {selectedVoucher.company_program || "General"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Payment Date</span>
+                    <span className="font-bold text-slate-800">
+                      {selectedVoucher.payment_date || "—"}
+                    </span>
+                  </div>
+                  {selectedVoucher.notes && (
+                    <p className="pt-1.5 border-t border-slate-200 text-slate-600 italic">
+                      &ldquo;{selectedVoucher.notes}&rdquo;
+                    </p>
+                  )}
+                </div>
+
+                {/* Locked Verification Certificate */}
+                {selectedVoucher.status === "Approved" && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-1.5 text-xs">
+                    <p className="font-extrabold text-emerald-900 flex items-center gap-1.5">
+                      <ShieldCheck size={14} /> Verified &amp; Locked with E-Stamp
+                    </p>
+                    <p className="text-emerald-800">
+                      Code: <strong className="font-mono">{selectedVoucher.verification_code}</strong>
+                    </p>
+                    <p className="text-emerald-800">
+                      Stamped By: <strong>{selectedVoucher.stamped_by_name}</strong>
+                    </p>
+                    {selectedVoucher.stamped_sha256 && (
+                      <p className="text-[10px] text-emerald-700 font-mono break-all pt-1">
+                        SHA-256: {selectedVoucher.stamped_sha256}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Action Panel for Pending / Revision */}
+                {(selectedVoucher.status === "Pending" ||
+                  selectedVoucher.status === "Revision Requested") && (
+                  <div className="space-y-3 border border-slate-200 rounded-xl p-4">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                      <Stamp size={13} className="text-emerald-600" /> Chairman Decision &amp; E-Stamp
+                    </h4>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Stamp Position on Document
+                      </label>
+                      <select
+                        value={stampPosition}
+                        onChange={(e) => setStampPosition(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-xl outline-none"
+                      >
+                        {STAMP_POSITIONS.map((p) => (
+                          <option key={p.key} value={p.key}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Comment / Reason (optional for approval, required for reject/revision)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={decisionComment}
+                        onChange={(e) => setDecisionComment(e.target.value)}
+                        placeholder="Add review note..."
+                        className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Chairman Approval PIN (4–6 digits) *
+                      </label>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={approvalPin}
+                        onChange={(e) => setApprovalPin(e.target.value.replace(/\D/g, ""))}
+                        placeholder="Enter Approval PIN"
+                        className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={handleApproveAndStamp}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <Stamp size={14} /> {actionBusy ? "Applying E-Stamp..." : "Approve & Apply E-Stamp"}
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => handleDecision("revision")}
+                        className="py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        Request Revision
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => handleDecision("reject")}
+                        className="py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Void Approved Voucher (instead of silent delete) */}
+                {selectedVoucher.status === "Approved" && (
+                  <div className="border border-slate-200 rounded-xl p-3.5 space-y-2">
+                    <p className="text-[11px] font-bold text-slate-600">
+                      Cancel / Void Cheque (Audit-Safe)
+                    </p>
+                    <input
+                      value={decisionComment}
+                      onChange={(e) => setDecisionComment(e.target.value)}
+                      placeholder="Reason for voiding..."
+                      className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => handleDecision("void")}
+                      className="w-full py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-700 text-slate-700 text-xs font-bold border border-slate-200 cursor-pointer"
+                    >
+                      Mark as Voided
+                    </button>
+                  </div>
+                )}
+
+                {/* Tamper-Proof Audit Trail */}
+                <div className="space-y-2">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <History size={13} /> Audit Trail
+                  </h4>
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {auditLogs.length === 0 ? (
+                      <p className="text-xs text-slate-400">No audit entries yet.</p>
+                    ) : (
+                      auditLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-800">{log.action}</span>
+                            <span className="text-[10px] text-slate-400">
+                              {new Date(log.created_at).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-slate-600 mt-0.5">
+                            {log.actor_name} {log.actor_role ? `(${log.actor_role})` : ""}
+                          </p>
+                          {log.comment && (
+                            <p className="text-slate-500 italic mt-0.5">{log.comment}</p>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

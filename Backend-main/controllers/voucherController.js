@@ -1,0 +1,1107 @@
+const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const { PDFDocument, StandardFonts, rgb } = require("pdf-lib");
+const pool = require("../config/db");
+const { createNotification } = require("./notificationController");
+
+const COMPANY_TIMEZONE = process.env.COMPANY_TIMEZONE || "Asia/Karachi";
+const DEFAULT_STAMP_ID = "default-chairman-stamp";
+const DEFAULT_APPROVAL_PIN = "1234";
+
+const ALLOWED_DOC_TYPES = [
+  "Payment Voucher",
+  "Cheque",
+  "Petty Cash",
+  "Bank Transfer",
+  "Invoice",
+  "Purchase Order",
+];
+
+let voucherTablesReady = false;
+
+const ensureVoucherTables = async () => {
+  if (voucherTablesReady) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vouchers (
+      id TEXT PRIMARY KEY,
+      doc_type TEXT NOT NULL DEFAULT 'Payment Voucher',
+      voucher_no TEXT NOT NULL,
+      payee_name TEXT NOT NULL,
+      amount NUMERIC(15, 2) NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'PKR',
+      company_program TEXT DEFAULT '',
+      payment_date DATE,
+      notes TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'Pending',
+      original_file_name TEXT NOT NULL,
+      original_mime_type TEXT NOT NULL,
+      original_file_size INTEGER DEFAULT 0,
+      original_file_data BYTEA NOT NULL,
+      stamped_file_name TEXT,
+      stamped_file_data BYTEA,
+      stamped_sha256 TEXT,
+      verification_code TEXT UNIQUE,
+      stamp_position TEXT DEFAULT 'bottom-right',
+      stamped_by TEXT,
+      stamped_by_name TEXT,
+      stamped_at TIMESTAMP WITH TIME ZONE,
+      decision_comment TEXT DEFAULT '',
+      void_reason TEXT DEFAULT '',
+      uploaded_by TEXT NOT NULL,
+      uploaded_by_name TEXT,
+      uploaded_by_email TEXT,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_vouchers_status ON vouchers(status);
+    CREATE INDEX IF NOT EXISTS idx_vouchers_created_at ON vouchers(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_vouchers_no ON vouchers(LOWER(voucher_no));
+
+    CREATE TABLE IF NOT EXISTS voucher_audit_logs (
+      id TEXT PRIMARY KEY,
+      voucher_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      actor_id TEXT,
+      actor_name TEXT,
+      actor_role TEXT,
+      comment TEXT DEFAULT '',
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_voucher_audit_voucher ON voucher_audit_logs(voucher_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS company_stamps (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT 'Al Rahim Group — Chairman Approved',
+      stamp_image_data BYTEA,
+      stamp_mime_type TEXT,
+      pin_hash TEXT,
+      updated_by TEXT,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
+  `);
+
+  // Ensure default stamp row with default PIN exists (hashed)
+  const stampCheck = await pool.query(`SELECT id, pin_hash FROM company_stamps WHERE id = $1`, [
+    DEFAULT_STAMP_ID,
+  ]);
+  if (stampCheck.rows.length === 0) {
+    const defaultPinHash = await bcrypt.hash(DEFAULT_APPROVAL_PIN, 10);
+    await pool.query(
+      `INSERT INTO company_stamps (id, label, pin_hash) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+      [DEFAULT_STAMP_ID, "Al Rahim Group — Chairman Approved", defaultPinHash]
+    );
+  } else if (!stampCheck.rows[0].pin_hash) {
+    const defaultPinHash = await bcrypt.hash(DEFAULT_APPROVAL_PIN, 10);
+    await pool.query(`UPDATE company_stamps SET pin_hash = $1 WHERE id = $2`, [
+      defaultPinHash,
+      DEFAULT_STAMP_ID,
+    ]);
+  }
+
+  voucherTablesReady = true;
+};
+
+/**
+ * STRICT ACCESS RULE: Only System Administrator / Chairman can view, review, stamp, or manage vouchers.
+ * Any authenticated user can upload vouchers.
+ */
+const isAdminOrChairman = (user) => {
+  const role = String(user?.role || "").toLowerCase();
+  return role.includes("admin") || role.includes("chairman");
+};
+
+const formatPKTDateTime = (dateObj = new Date()) => {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: COMPANY_TIMEZONE,
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }).format(dateObj);
+  } catch {
+    return dateObj.toISOString();
+  }
+};
+
+const logAudit = async ({ voucherId, action, user, comment = "" }) => {
+  try {
+    const id = `vaud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    await pool.query(
+      `
+      INSERT INTO voucher_audit_logs (id, voucher_id, action, actor_id, actor_name, actor_role, comment)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `,
+      [
+        id,
+        voucherId,
+        action,
+        user?.id || null,
+        user?.full_name || "System",
+        user?.role || "",
+        String(comment || "").trim(),
+      ]
+    );
+  } catch (err) {
+    console.error("logAudit error:", err.message);
+  }
+};
+
+const notifyAdminsAndChairman = async ({ actorId, actorName, title, message, entityId }) => {
+  try {
+    const adminsRes = await pool.query(
+      `SELECT id FROM users WHERE is_active = true AND (LOWER(role) LIKE '%admin%' OR LOWER(role) LIKE '%chairman%')`
+    );
+    for (const u of adminsRes.rows) {
+      await createNotification({
+        userId: u.id,
+        actorId,
+        actorName,
+        type: "voucher_pending",
+        title,
+        message,
+        link: "/vouchers",
+        entityId,
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.error("notifyAdminsAndChairman error:", err.message);
+  }
+};
+
+/**
+ * Burns the official Chairman E-Stamp permanently onto a PDF (or wraps an image scan into a PDF).
+ */
+const applyEStampToFile = async ({
+  fileBuffer,
+  mimeType,
+  stampRow,
+  verificationCode,
+  stampedByName,
+  stampPosition = "bottom-right",
+  voucherNo,
+  docType,
+}) => {
+  let pdfDoc;
+  const isPdf = String(mimeType || "").toLowerCase().includes("pdf");
+
+  if (isPdf) {
+    pdfDoc = await PDFDocument.load(fileBuffer, { ignoreEncryption: true });
+  } else {
+    pdfDoc = await PDFDocument.create();
+    let img;
+    const lowerMime = String(mimeType || "").toLowerCase();
+    if (lowerMime.includes("png")) {
+      img = await pdfDoc.embedPng(fileBuffer);
+    } else {
+      img = await pdfDoc.embedJpg(fileBuffer);
+    }
+
+    // Fit scan cleanly onto A4 page (with margins)
+    const maxW = 555;
+    const maxH = 802;
+    const scale = Math.min(maxW / img.width, maxH / img.height, 1.5);
+    const drawW = img.width * scale;
+    const drawH = img.height * scale;
+    const pageW = Math.max(595.28, drawW + 40);
+    const pageH = Math.max(841.89, drawH + 40);
+    const page = pdfDoc.addPage([pageW, pageH]);
+    page.drawImage(img, {
+      x: (pageW - drawW) / 2,
+      y: (pageH - drawH) / 2,
+      width: drawW,
+      height: drawH,
+    });
+  }
+
+  const pages = pdfDoc.getPages();
+  const targetPage = pages[pages.length - 1];
+  const { width, height } = targetPage.getSize();
+
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+  const stampW = 195;
+  const stampH = 98;
+  const margin = 26;
+
+  let x = width - stampW - margin;
+  let y = margin;
+
+  switch (stampPosition) {
+    case "bottom-left":
+      x = margin;
+      y = margin;
+      break;
+    case "top-right":
+      x = width - stampW - margin;
+      y = height - stampH - margin;
+      break;
+    case "top-left":
+      x = margin;
+      y = height - stampH - margin;
+      break;
+    case "center":
+      x = (width - stampW) / 2;
+      y = (height - stampH) / 2;
+      break;
+    default:
+      x = width - stampW - margin;
+      y = margin;
+  }
+
+  // Clamp inside page bounds
+  x = Math.max(10, Math.min(x, width - stampW - 10));
+  y = Math.max(10, Math.min(y, height - stampH - 10));
+
+  const stampedDateStr = formatPKTDateTime(new Date());
+  const emeraldDark = rgb(0.02, 0.42, 0.29);
+  const emeraldLight = rgb(0.92, 0.99, 0.95);
+  const slateText = rgb(0.12, 0.16, 0.23);
+
+  // Subtle white translucent backing for legibility
+  targetPage.drawRectangle({
+    x,
+    y,
+    width: stampW,
+    height: stampH,
+    color: emeraldLight,
+    borderColor: emeraldDark,
+    borderWidth: 2,
+    opacity: 0.92,
+  });
+
+  // Inner seal border
+  targetPage.drawRectangle({
+    x: x + 4,
+    y: y + 4,
+    width: stampW - 8,
+    height: stampH - 8,
+    borderColor: emeraldDark,
+    borderWidth: 0.8,
+  });
+
+  if (stampRow?.stamp_image_data) {
+    // Draw custom uploaded E-Stamp image + verification strip
+    try {
+      const sMime = String(stampRow.stamp_mime_type || "").toLowerCase();
+      const sImg = sMime.includes("png")
+        ? await pdfDoc.embedPng(stampRow.stamp_image_data)
+        : await pdfDoc.embedJpg(stampRow.stamp_image_data);
+      const maxImgW = stampW - 16;
+      const maxImgH = 54;
+      const ratio = Math.min(maxImgW / sImg.width, maxImgH / sImg.height);
+      const iw = sImg.width * ratio;
+      const ih = sImg.height * ratio;
+      targetPage.drawImage(sImg, {
+        x: x + (stampW - iw) / 2,
+        y: y + stampH - ih - 8,
+        width: iw,
+        height: ih,
+      });
+    } catch {
+      // Fallback to text header if custom image fails to embed
+      targetPage.drawText("AL RAHIM GROUP", {
+        x: x + 12,
+        y: y + stampH - 22,
+        size: 11,
+        font: fontBold,
+        color: emeraldDark,
+      });
+    }
+
+    targetPage.drawText(`APPROVED • ${stampedDateStr}`, {
+      x: x + 10,
+      y: y + 23,
+      size: 6.8,
+      font: fontBold,
+      color: emeraldDark,
+    });
+    targetPage.drawText(`By: ${String(stampedByName || "Chairman").slice(0, 30)}`, {
+      x: x + 10,
+      y: y + 14,
+      size: 6.5,
+      font: fontRegular,
+      color: slateText,
+    });
+    targetPage.drawText(`ID: ${verificationCode}`, {
+      x: x + 10,
+      y: y + 6,
+      size: 6.2,
+      font: fontBold,
+      color: slateText,
+    });
+  } else {
+    // Generated Official Digital E-Stamp
+    const headerText = String(stampRow?.label || "AL RAHIM GROUP").toUpperCase().slice(0, 28);
+    targetPage.drawText(headerText, {
+      x: x + 10,
+      y: y + stampH - 18,
+      size: 7.2,
+      font: fontBold,
+      color: emeraldDark,
+    });
+
+    // Divider line
+    targetPage.drawLine({
+      start: { x: x + 10, y: y + stampH - 23 },
+      end: { x: x + stampW - 10, y: y + stampH - 23 },
+      thickness: 0.7,
+      color: emeraldDark,
+    });
+
+    // Main APPROVED stamp banner
+    targetPage.drawRectangle({
+      x: x + 10,
+      y: y + stampH - 49,
+      width: stampW - 20,
+      height: 21,
+      color: emeraldDark,
+    });
+    targetPage.drawText("✓ APPROVED & E-STAMPED", {
+      x: x + 22,
+      y: y + stampH - 42,
+      size: 9.2,
+      font: fontBold,
+      color: rgb(1, 1, 1),
+    });
+
+    targetPage.drawText(`Authorized By: ${String(stampedByName || "Chairman").slice(0, 24)}`, {
+      x: x + 10,
+      y: y + 36,
+      size: 7.2,
+      font: fontBold,
+      color: slateText,
+    });
+    targetPage.drawText(`Date/Time: ${stampedDateStr} PKT`, {
+      x: x + 10,
+      y: y + 25,
+      size: 6.6,
+      font: fontRegular,
+      color: slateText,
+    });
+    targetPage.drawText(`${String(docType || "Voucher").slice(0, 18)} #${String(voucherNo || "").slice(0, 16)}`, {
+      x: x + 10,
+      y: y + 15,
+      size: 6.6,
+      font: fontRegular,
+      color: slateText,
+    });
+    targetPage.drawText(`Verify ID: ${verificationCode}`, {
+      x: x + 10,
+      y: y + 6,
+      size: 6.6,
+      font: fontBold,
+      color: emeraldDark,
+    });
+  }
+
+  const stampedBytes = await pdfDoc.save();
+  const pdfBuffer = Buffer.from(stampedBytes);
+  const sha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
+
+  return { pdfBuffer, sha256 };
+};
+
+/* =========================================================
+   POST /api/vouchers/upload
+   ANY authenticated user can upload a voucher/cheque
+========================================================= */
+const uploadVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+
+    const file = req.file;
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please attach a voucher/cheque PDF or scanned image (PNG/JPG).",
+      });
+    }
+
+    const {
+      doc_type,
+      voucher_no,
+      payee_name,
+      amount,
+      currency,
+      company_program,
+      payment_date,
+      notes,
+    } = req.body;
+
+    if (!voucher_no || !String(voucher_no).trim()) {
+      return res.status(400).json({ success: false, message: "Voucher / Cheque No. is required." });
+    }
+    if (!payee_name || !String(payee_name).trim()) {
+      return res.status(400).json({ success: false, message: "Payee Name is required." });
+    }
+    const numericAmount = parseFloat(amount);
+    if (Number.isNaN(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ success: false, message: "Please enter a valid positive amount." });
+    }
+
+    const cleanNo = String(voucher_no).trim();
+    const finalDocType = ALLOWED_DOC_TYPES.includes(doc_type) ? doc_type : "Payment Voucher";
+    const finalCurrency = ["PKR", "USD", "AED", "SAR", "EUR", "GBP"].includes(currency)
+      ? currency
+      : "PKR";
+
+    // Duplicate Cheque / Voucher protection (among non-voided records)
+    const dupCheck = await pool.query(
+      `
+      SELECT id, status FROM vouchers
+      WHERE LOWER(voucher_no) = LOWER($1)
+        AND status != 'Voided'
+      LIMIT 1
+      `,
+      [cleanNo]
+    );
+    if (dupCheck.rows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `Duplicate detected: A document with Voucher/Cheque No. "${cleanNo}" already exists (Status: ${dupCheck.rows[0].status}).`,
+      });
+    }
+
+    const id = `vch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const inserted = await pool.query(
+      `
+      INSERT INTO vouchers (
+        id, doc_type, voucher_no, payee_name, amount, currency,
+        company_program, payment_date, notes, status,
+        original_file_name, original_mime_type, original_file_size, original_file_data,
+        uploaded_by, uploaded_by_name, uploaded_by_email
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', $10, $11, $12, $13, $14, $15, $16)
+      RETURNING id, doc_type, voucher_no, status, created_at
+      `,
+      [
+        id,
+        finalDocType,
+        cleanNo,
+        String(payee_name).trim(),
+        numericAmount,
+        finalCurrency,
+        String(company_program || "").trim(),
+        payment_date ? String(payment_date).split("T")[0] : null,
+        String(notes || "").trim(),
+        file.originalname || "voucher",
+        file.mimetype || "application/octet-stream",
+        file.size || file.buffer.length,
+        file.buffer,
+        req.user?.id || "unknown",
+        req.user?.full_name || "Staff Member",
+        req.user?.email || "",
+      ]
+    );
+
+    await logAudit({
+      voucherId: id,
+      action: "UPLOADED",
+      user: req.user,
+      comment: `${finalDocType} #${cleanNo} (${finalCurrency} ${numericAmount.toLocaleString()}) uploaded for Chairman approval.`,
+    });
+
+    // Notify Admin / Chairman immediately
+    notifyAdminsAndChairman({
+      actorId: req.user?.id,
+      actorName: req.user?.full_name || "Staff Member",
+      title: `New ${finalDocType} #${cleanNo} Awaiting Approval`,
+      message: `${req.user?.full_name || "A team member"} uploaded ${finalDocType} #${cleanNo} for ${payee_name} (${finalCurrency} ${numericAmount.toLocaleString()}).`,
+      entityId: id,
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      message: "Voucher submitted securely! Only Admin / Chairman can view and E-Stamp it.",
+      reference: inserted.rows[0],
+    });
+  } catch (error) {
+    console.error("uploadVoucher error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to upload voucher.",
+    });
+  }
+};
+
+/* =========================================================
+   GET /api/vouchers
+   STRICTLY Admin / Chairman only
+========================================================= */
+const getVouchers = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: "Confidential: Only Admin / Chairman can view vouchers.",
+      });
+    }
+
+    const { status, docType, search } = req.query;
+
+    const allRes = await pool.query(`
+      SELECT
+        id, doc_type, voucher_no, payee_name, amount, currency,
+        company_program, TO_CHAR(payment_date, 'YYYY-MM-DD') AS payment_date,
+        notes, status,
+        original_file_name, original_mime_type, original_file_size,
+        stamped_file_name, stamped_sha256, verification_code, stamp_position,
+        stamped_by, stamped_by_name, stamped_at,
+        decision_comment, void_reason,
+        uploaded_by, uploaded_by_name, uploaded_by_email,
+        created_at, updated_at,
+        (stamped_file_data IS NOT NULL) AS has_stamped_file
+      FROM vouchers
+      ORDER BY created_at DESC
+    `);
+
+    const rows = allRes.rows;
+
+    const summary = {
+      total: rows.length,
+      pending: rows.filter((r) => r.status === "Pending").length,
+      approved: rows.filter((r) => r.status === "Approved").length,
+      revision: rows.filter((r) => r.status === "Revision Requested").length,
+      rejected: rows.filter((r) => r.status === "Rejected").length,
+      voided: rows.filter((r) => r.status === "Voided").length,
+      approvedAmountPKR: rows
+        .filter((r) => r.status === "Approved" && r.currency === "PKR")
+        .reduce((sum, r) => sum + Number(r.amount || 0), 0),
+    };
+
+    let filtered = rows;
+    if (status && status !== "All") {
+      filtered = filtered.filter((r) => r.status === status);
+    }
+    if (docType && docType !== "All") {
+      filtered = filtered.filter((r) => r.doc_type === docType);
+    }
+    if (search && String(search).trim()) {
+      const q = String(search).trim().toLowerCase();
+      filtered = filtered.filter(
+        (r) =>
+          (r.voucher_no || "").toLowerCase().includes(q) ||
+          (r.payee_name || "").toLowerCase().includes(q) ||
+          (r.uploaded_by_name || "").toLowerCase().includes(q) ||
+          (r.company_program || "").toLowerCase().includes(q) ||
+          (r.verification_code || "").toLowerCase().includes(q)
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      summary,
+      vouchers: filtered,
+    });
+  } catch (error) {
+    console.error("getVouchers error:", error);
+    return res.status(500).json({ success: false, message: "Failed to fetch vouchers." });
+  }
+};
+
+/* =========================================================
+   GET /api/vouchers/stamp-settings
+   STRICTLY Admin / Chairman only
+========================================================= */
+const getStampSettings = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+
+    const result = await pool.query(
+      `SELECT id, label, stamp_image_data, stamp_mime_type, (pin_hash IS NOT NULL) AS has_pin, updated_by, updated_at
+       FROM company_stamps WHERE id = $1`,
+      [DEFAULT_STAMP_ID]
+    );
+    const row = result.rows[0];
+    let stampPreviewUrl = null;
+    if (row?.stamp_image_data) {
+      stampPreviewUrl = `data:${row.stamp_mime_type || "image/png"};base64,${row.stamp_image_data.toString("base64")}`;
+    }
+
+    return res.status(200).json({
+      success: true,
+      settings: {
+        label: row?.label || "Al Rahim Group — Chairman Approved",
+        hasCustomImage: Boolean(row?.stamp_image_data),
+        hasPin: Boolean(row?.has_pin),
+        stampPreviewUrl,
+        updated_at: row?.updated_at,
+      },
+    });
+  } catch (error) {
+    console.error("getStampSettings error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load stamp settings." });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/stamp-settings
+   STRICTLY Admin / Chairman only
+========================================================= */
+const updateStampSettings = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+
+    const { label, newPin } = req.body;
+    const file = req.file;
+
+    if (newPin !== undefined && String(newPin).trim() !== "") {
+      const pinStr = String(newPin).trim();
+      if (!/^\d{4,6}$/.test(pinStr)) {
+        return res.status(400).json({
+          success: false,
+          message: "Approval PIN must be 4 to 6 numeric digits.",
+        });
+      }
+      const pinHash = await bcrypt.hash(pinStr, 10);
+      await pool.query(
+        `UPDATE company_stamps SET pin_hash = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+        [pinHash, req.user?.full_name || req.user?.id, DEFAULT_STAMP_ID]
+      );
+    }
+
+    if (label !== undefined && String(label).trim()) {
+      await pool.query(
+        `UPDATE company_stamps SET label = $1, updated_by = $2, updated_at = NOW() WHERE id = $3`,
+        [String(label).trim(), req.user?.full_name || req.user?.id, DEFAULT_STAMP_ID]
+      );
+    }
+
+    if (file) {
+      await pool.query(
+        `UPDATE company_stamps SET stamp_image_data = $1, stamp_mime_type = $2, updated_by = $3, updated_at = NOW() WHERE id = $4`,
+        [file.buffer, file.mimetype || "image/png", req.user?.full_name || req.user?.id, DEFAULT_STAMP_ID]
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "E-Stamp settings updated successfully.",
+    });
+  } catch (error) {
+    console.error("updateStampSettings error:", error);
+    return res.status(500).json({ success: false, message: "Failed to update stamp settings." });
+  }
+};
+
+/* =========================================================
+   GET /api/vouchers/:id
+   STRICTLY Admin / Chairman only
+========================================================= */
+const getVoucherDetail = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: "Confidential: Only Admin / Chairman can view voucher details.",
+      });
+    }
+
+    const { id } = req.params;
+    const vRes = await pool.query(
+      `
+      SELECT
+        id, doc_type, voucher_no, payee_name, amount, currency,
+        company_program, TO_CHAR(payment_date, 'YYYY-MM-DD') AS payment_date,
+        notes, status,
+        original_file_name, original_mime_type, original_file_size,
+        stamped_file_name, stamped_sha256, verification_code, stamp_position,
+        stamped_by, stamped_by_name, stamped_at,
+        decision_comment, void_reason,
+        uploaded_by, uploaded_by_name, uploaded_by_email,
+        created_at, updated_at,
+        (stamped_file_data IS NOT NULL) AS has_stamped_file
+      FROM vouchers
+      WHERE id = $1
+      `,
+      [id]
+    );
+
+    if (vRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Voucher not found." });
+    }
+
+    const logsRes = await pool.query(
+      `SELECT * FROM voucher_audit_logs WHERE voucher_id = $1 ORDER BY created_at DESC`,
+      [id]
+    );
+
+    return res.status(200).json({
+      success: true,
+      voucher: vRes.rows[0],
+      auditLogs: logsRes.rows,
+    });
+  } catch (error) {
+    console.error("getVoucherDetail error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load voucher details." });
+  }
+};
+
+/* =========================================================
+   GET /api/vouchers/:id/file/original
+   STRICTLY Admin / Chairman only
+========================================================= */
+const serveOriginalFile = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+
+    const { id } = req.params;
+    const result = await pool.query(
+      `SELECT original_file_name, original_mime_type, original_file_data FROM vouchers WHERE id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0 || !result.rows[0].original_file_data) {
+      return res.status(404).json({ success: false, message: "File not found." });
+    }
+
+    const row = result.rows[0];
+    const isDownload = req.query.download === "1";
+    if (isDownload) {
+      await logAudit({ voucherId: id, action: "DOWNLOADED_ORIGINAL", user: req.user });
+    }
+
+    res.setHeader("Content-Type", row.original_mime_type || "application/octet-stream");
+    res.setHeader(
+      "Content-Disposition",
+      `${isDownload ? "attachment" : "inline"}; filename="${encodeURIComponent(row.original_file_name || "voucher")}"`
+    );
+    return res.send(row.original_file_data);
+  } catch (error) {
+    console.error("serveOriginalFile error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load file." });
+  }
+};
+
+/* =========================================================
+   GET /api/vouchers/:id/file/stamped
+   STRICTLY Admin / Chairman only
+========================================================= */
+const serveStampedFile = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+
+    const { id } = req.params;
+    const result = await pool.query(
+      `SELECT stamped_file_name, stamped_file_data FROM vouchers WHERE id = $1`,
+      [id]
+    );
+    if (result.rows.length === 0 || !result.rows[0].stamped_file_data) {
+      return res.status(404).json({ success: false, message: "Stamped PDF not available yet." });
+    }
+
+    const row = result.rows[0];
+    const isDownload = req.query.download === "1";
+    if (isDownload) {
+      await logAudit({ voucherId: id, action: "DOWNLOADED_STAMPED", user: req.user });
+    }
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `${isDownload ? "attachment" : "inline"}; filename="${encodeURIComponent(row.stamped_file_name || "stamped-voucher.pdf")}"`
+    );
+    return res.send(row.stamped_file_data);
+  } catch (error) {
+    console.error("serveStampedFile error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load stamped PDF." });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/:id/approve
+   STRICTLY Admin / Chairman only — verifies PIN & burns E-Stamp
+========================================================= */
+const approveAndStampVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only Admin / Chairman can approve and apply E-Stamp.",
+      });
+    }
+
+    const { id } = req.params;
+    const { pin, stampPosition = "bottom-right", comment = "" } = req.body;
+
+    if (!pin || !String(pin).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Chairman Approval PIN is required to apply the E-Stamp.",
+      });
+    }
+
+    const stampRes = await pool.query(`SELECT * FROM company_stamps WHERE id = $1`, [
+      DEFAULT_STAMP_ID,
+    ]);
+    const stampRow = stampRes.rows[0];
+
+    const pinValid = stampRow?.pin_hash
+      ? await bcrypt.compare(String(pin).trim(), stampRow.pin_hash)
+      : String(pin).trim() === DEFAULT_APPROVAL_PIN;
+
+    if (!pinValid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Approval PIN. E-Stamp was not applied.",
+      });
+    }
+
+    const vRes = await pool.query(`SELECT * FROM vouchers WHERE id = $1`, [id]);
+    if (vRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Voucher not found." });
+    }
+    const voucher = vRes.rows[0];
+
+    if (voucher.status === "Approved") {
+      return res.status(400).json({ success: false, message: "This voucher is already approved and locked." });
+    }
+    if (voucher.status === "Voided") {
+      return res.status(400).json({ success: false, message: "Cannot approve a voided voucher." });
+    }
+
+    const verificationCode = `ARG-VCH-${new Date().getFullYear()}-${crypto
+      .randomBytes(3)
+      .toString("hex")
+      .toUpperCase()}`;
+
+    const { pdfBuffer, sha256 } = await applyEStampToFile({
+      fileBuffer: voucher.original_file_data,
+      mimeType: voucher.original_mime_type,
+      stampRow,
+      verificationCode,
+      stampedByName: req.user?.full_name || "Chairman",
+      stampPosition,
+      voucherNo: voucher.voucher_no,
+      docType: voucher.doc_type,
+    });
+
+    const stampedFileName = `STAMPED-${voucher.voucher_no.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
+
+    await pool.query(
+      `
+      UPDATE vouchers
+      SET
+        status = 'Approved',
+        stamped_file_name = $1,
+        stamped_file_data = $2,
+        stamped_sha256 = $3,
+        verification_code = $4,
+        stamp_position = $5,
+        stamped_by = $6,
+        stamped_by_name = $7,
+        stamped_at = NOW(),
+        decision_comment = $8,
+        updated_at = NOW()
+      WHERE id = $9
+      `,
+      [
+        stampedFileName,
+        pdfBuffer,
+        sha256,
+        verificationCode,
+        stampPosition,
+        req.user?.id || null,
+        req.user?.full_name || "Chairman",
+        String(comment || "").trim(),
+        id,
+      ]
+    );
+
+    await logAudit({
+      voucherId: id,
+      action: "APPROVED_STAMPED",
+      user: req.user,
+      comment: `Approved & E-Stamped (${verificationCode}). SHA-256: ${sha256.slice(0, 16)}... ${comment ? `Note: ${comment}` : ""}`.trim(),
+    });
+
+    // Notify uploader that their voucher was approved (without exposing the voucher list)
+    if (voucher.uploaded_by && String(voucher.uploaded_by) !== String(req.user?.id)) {
+      createNotification({
+        userId: voucher.uploaded_by,
+        actorId: req.user?.id,
+        actorName: req.user?.full_name || "Chairman",
+        type: "voucher_approved",
+        title: `Voucher Approved: #${voucher.voucher_no}`,
+        message: `Your ${voucher.doc_type} #${voucher.voucher_no} has been reviewed and E-Stamped by ${req.user?.full_name || "Chairman"}.`,
+        link: "/vouchers",
+        entityId: id,
+      }).catch(() => {});
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Voucher approved and permanently E-Stamped!",
+      verificationCode,
+      sha256,
+    });
+  } catch (error) {
+    console.error("approveAndStampVoucher error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to stamp voucher: " + (error.message || "Unknown error"),
+    });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/:id/revision
+========================================================= */
+const requestRevisionVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+    const { id } = req.params;
+    const { comment } = req.body;
+    if (!comment || !String(comment).trim()) {
+      return res.status(400).json({ success: false, message: "Please provide a revision comment." });
+    }
+
+    const vRes = await pool.query(`SELECT id, status, voucher_no, doc_type, uploaded_by FROM vouchers WHERE id = $1`, [id]);
+    if (vRes.rows.length === 0) return res.status(404).json({ success: false, message: "Voucher not found." });
+    const v = vRes.rows[0];
+    if (v.status === "Approved" || v.status === "Voided") {
+      return res.status(400).json({ success: false, message: `Cannot request revision on a ${v.status} voucher.` });
+    }
+
+    await pool.query(
+      `UPDATE vouchers SET status = 'Revision Requested', decision_comment = $1, updated_at = NOW() WHERE id = $2`,
+      [String(comment).trim(), id]
+    );
+    await logAudit({ voucherId: id, action: "REVISION_REQUESTED", user: req.user, comment });
+
+    if (v.uploaded_by) {
+      createNotification({
+        userId: v.uploaded_by,
+        actorId: req.user?.id,
+        actorName: req.user?.full_name || "Chairman",
+        type: "voucher_revision",
+        title: `Revision Requested: #${v.voucher_no}`,
+        message: `Revision requested on ${v.doc_type} #${v.voucher_no}: ${String(comment).trim()}`,
+        link: "/vouchers",
+        entityId: id,
+      }).catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, message: "Revision requested." });
+  } catch (error) {
+    console.error("requestRevisionVoucher error:", error);
+    return res.status(500).json({ success: false, message: "Failed to request revision." });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/:id/reject
+========================================================= */
+const rejectVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+    const { id } = req.params;
+    const { comment } = req.body;
+    if (!comment || !String(comment).trim()) {
+      return res.status(400).json({ success: false, message: "Please provide a rejection reason." });
+    }
+
+    const vRes = await pool.query(`SELECT id, status, voucher_no, doc_type, uploaded_by FROM vouchers WHERE id = $1`, [id]);
+    if (vRes.rows.length === 0) return res.status(404).json({ success: false, message: "Voucher not found." });
+    const v = vRes.rows[0];
+    if (v.status === "Approved" || v.status === "Voided") {
+      return res.status(400).json({ success: false, message: `Cannot reject a ${v.status} voucher.` });
+    }
+
+    await pool.query(
+      `UPDATE vouchers SET status = 'Rejected', decision_comment = $1, updated_at = NOW() WHERE id = $2`,
+      [String(comment).trim(), id]
+    );
+    await logAudit({ voucherId: id, action: "REJECTED", user: req.user, comment });
+
+    if (v.uploaded_by) {
+      createNotification({
+        userId: v.uploaded_by,
+        actorId: req.user?.id,
+        actorName: req.user?.full_name || "Chairman",
+        type: "voucher_rejected",
+        title: `Voucher Rejected: #${v.voucher_no}`,
+        message: `${v.doc_type} #${v.voucher_no} was rejected: ${String(comment).trim()}`,
+        link: "/vouchers",
+        entityId: id,
+      }).catch(() => {});
+    }
+
+    return res.status(200).json({ success: true, message: "Voucher rejected." });
+  } catch (error) {
+    console.error("rejectVoucher error:", error);
+    return res.status(500).json({ success: false, message: "Failed to reject voucher." });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/:id/void
+   Cancels a voucher instead of deleting for financial integrity
+========================================================= */
+const voidVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({ success: false, message: "Access denied." });
+    }
+    const { id } = req.params;
+    const { reason } = req.body;
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ success: false, message: "Please provide a reason for voiding." });
+    }
+
+    const vRes = await pool.query(`SELECT id, status FROM vouchers WHERE id = $1`, [id]);
+    if (vRes.rows.length === 0) return res.status(404).json({ success: false, message: "Voucher not found." });
+
+    await pool.query(
+      `UPDATE vouchers SET status = 'Voided', void_reason = $1, updated_at = NOW() WHERE id = $2`,
+      [String(reason).trim(), id]
+    );
+    await logAudit({ voucherId: id, action: "VOIDED", user: req.user, comment: reason });
+
+    return res.status(200).json({ success: true, message: "Voucher marked as Voided." });
+  } catch (error) {
+    console.error("voidVoucher error:", error);
+    return res.status(500).json({ success: false, message: "Failed to void voucher." });
+  }
+};
+
+module.exports = {
+  ensureVoucherTables,
+  uploadVoucher,
+  getVouchers,
+  getStampSettings,
+  updateStampSettings,
+  getVoucherDetail,
+  serveOriginalFile,
+  serveStampedFile,
+  approveAndStampVoucher,
+  requestRevisionVoucher,
+  rejectVoucher,
+  voidVoucher,
+};
