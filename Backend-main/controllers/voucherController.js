@@ -312,21 +312,27 @@ const applyEStampToFile = async ({
       });
     }
 
-    targetPage.drawText(`APPROVED • ${stampedDateStr}`, {
+    const safeText = (s) =>
+      String(s || "")
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/[\u2022]/g, "|")
+        .replace(/[^\x20-\x7E]/g, "");
+
+    targetPage.drawText(safeText(`APPROVED | ${stampedDateStr}`), {
       x: x + 10,
       y: y + 23,
       size: 6.8,
       font: fontBold,
       color: emeraldDark,
     });
-    targetPage.drawText(`By: ${String(stampedByName || "Chairman").slice(0, 30)}`, {
+    targetPage.drawText(safeText(`By: ${String(stampedByName || "Chairman").slice(0, 30)}`), {
       x: x + 10,
       y: y + 14,
       size: 6.5,
       font: fontRegular,
       color: slateText,
     });
-    targetPage.drawText(`ID: ${verificationCode}`, {
+    targetPage.drawText(safeText(`ID: ${verificationCode}`), {
       x: x + 10,
       y: y + 6,
       size: 6.2,
@@ -334,8 +340,14 @@ const applyEStampToFile = async ({
       color: slateText,
     });
   } else {
+    const safeText = (s) =>
+      String(s || "")
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/[\u2022]/g, "|")
+        .replace(/[^\x20-\x7E]/g, "");
+
     // Generated Official Digital E-Stamp
-    const headerText = String(stampRow?.label || "AL RAHIM GROUP").toUpperCase().slice(0, 28);
+    const headerText = safeText(String(stampRow?.label || "AL RAHIM GROUP").toUpperCase()).slice(0, 28);
     targetPage.drawText(headerText, {
       x: x + 10,
       y: y + stampH - 18,
@@ -353,43 +365,62 @@ const applyEStampToFile = async ({
     });
 
     // Main APPROVED stamp banner
+    const bannerY = y + stampH - 49;
     targetPage.drawRectangle({
       x: x + 10,
-      y: y + stampH - 49,
+      y: bannerY,
       width: stampW - 20,
       height: 21,
       color: emeraldDark,
     });
-    targetPage.drawText("✓ APPROVED & E-STAMPED", {
-      x: x + 22,
-      y: y + stampH - 42,
+
+    // Crisp vector checkmark inside the banner
+    targetPage.drawLine({
+      start: { x: x + 19, y: bannerY + 10 },
+      end: { x: x + 23, y: bannerY + 6 },
+      thickness: 1.8,
+      color: rgb(1, 1, 1),
+    });
+    targetPage.drawLine({
+      start: { x: x + 23, y: bannerY + 6 },
+      end: { x: x + 30, y: bannerY + 15 },
+      thickness: 1.8,
+      color: rgb(1, 1, 1),
+    });
+
+    targetPage.drawText("APPROVED & E-STAMPED", {
+      x: x + 36,
+      y: bannerY + 7,
       size: 9.2,
       font: fontBold,
       color: rgb(1, 1, 1),
     });
 
-    targetPage.drawText(`Authorized By: ${String(stampedByName || "Chairman").slice(0, 24)}`, {
+    targetPage.drawText(safeText(`Authorized By: ${String(stampedByName || "Chairman").slice(0, 24)}`), {
       x: x + 10,
       y: y + 36,
       size: 7.2,
       font: fontBold,
       color: slateText,
     });
-    targetPage.drawText(`Date/Time: ${stampedDateStr} PKT`, {
+    targetPage.drawText(safeText(`Date/Time: ${stampedDateStr} PKT`), {
       x: x + 10,
       y: y + 25,
       size: 6.6,
       font: fontRegular,
       color: slateText,
     });
-    targetPage.drawText(`${String(docType || "Voucher").slice(0, 18)} #${String(voucherNo || "").slice(0, 16)}`, {
-      x: x + 10,
-      y: y + 15,
-      size: 6.6,
-      font: fontRegular,
-      color: slateText,
-    });
-    targetPage.drawText(`Verify ID: ${verificationCode}`, {
+    targetPage.drawText(
+      safeText(`${String(docType || "Voucher").slice(0, 18)} #${String(voucherNo || "").slice(0, 16)}`),
+      {
+        x: x + 10,
+        y: y + 15,
+        size: 6.6,
+        font: fontRegular,
+        color: slateText,
+      }
+    );
+    targetPage.drawText(safeText(`Verify ID: ${verificationCode}`), {
       x: x + 10,
       y: y + 6,
       size: 6.6,
