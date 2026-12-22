@@ -5,7 +5,7 @@ import {
   Users, FolderKanban, Layers, Plus, Search, ShieldCheck,
   CheckCircle2, AlertCircle, Clock, Calendar, Mail,
   UserPlus, Sparkles, Filter, RefreshCw, ChevronRight,
-  ExternalLink, UserCheck, Trash2, X, Lock, Building, Tag, FileText, Eye, Check, TrendingUp, Activity, Briefcase, Award, Download
+  ExternalLink, UserCheck, Trash2, X, Lock, Building, Tag, FileText, Eye, Check, TrendingUp, Activity, Briefcase, Award, Download, KeyRound
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
@@ -903,6 +903,13 @@ export default function AdminDashboard() {
                         >
                           <Eye size={13} />
                         </button>
+                        <Link
+                          href="/settings/password"
+                          title="Rotate Member Password"
+                          className="text-slate-500 hover:text-emerald-600 p-1.5 rounded-lg hover:bg-emerald-50 transition-colors flex items-center gap-1 text-[11px] font-semibold"
+                        >
+                          <KeyRound size={13} />
+                        </Link>
                         <button
                           onClick={() => handleToggleUserStatus(u)}
                           className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 px-2 py-1 rounded hover:bg-slate-100 cursor-pointer"

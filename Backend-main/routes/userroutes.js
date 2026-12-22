@@ -9,6 +9,7 @@ const {
   updateUser,
   updateUserStatus,
   updateUserRemarks,
+  adminRotatePassword,
   deleteUser,
 } = require("../controllers/usercontroller");
 
@@ -45,6 +46,13 @@ router.patch(
   "/:id/remarks",
   authenticate,
   updateUserRemarks
+);
+
+router.patch(
+  "/:id/password",
+  authenticate,
+  requireSystemAdministrator,
+  adminRotatePassword
 );
 
 router.patch(
