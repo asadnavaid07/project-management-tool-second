@@ -5,6 +5,7 @@ const { authenticate } = require("../middleware/authMiddleware");
 const {
   verifyAccessPin,
   uploadVoucher,
+  createGeneratedVoucher,
   getVouchers,
   getStampSettings,
   updateStampSettings,
@@ -53,8 +54,9 @@ router.use(authenticate);
 // ANY authenticated user must verify PIN to open the Vouchers tab
 router.post("/verify-pin", verifyAccessPin);
 
-// ANY authenticated user can upload a voucher/cheque
+// ANY authenticated user can upload OR auto-generate a voucher/cheque
 router.post("/upload", upload.single("file"), uploadVoucher);
+router.post("/generate", createGeneratedVoucher);
 
 // Admin / Chairman ONLY routes
 router.get("/stamp-settings", getStampSettings);

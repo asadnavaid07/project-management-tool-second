@@ -22,6 +22,11 @@ import {
   FileText,
   KeyRound,
   Check,
+  Plus,
+  Trash2,
+  ArrowLeft,
+  FilePlus2,
+  ArrowRight,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useProgram } from "@/context/ProgramContext";
@@ -181,6 +186,27 @@ export default function VouchersPage() {
     created_at: string;
   } | null>(null);
 
+  // 2-Option Mode: ask user before showing Upload vs Generate screen
+  const [voucherMode, setVoucherMode] = useState<"choose" | "upload" | "generate">("choose");
+
+  // Generate Voucher Form State
+  const [genForm, setGenForm] = useState({
+    doc_type: "Payment Voucher",
+    voucher_no: "",
+    payee_name: "",
+    currency: "PKR",
+    company_program: "",
+    payment_date: new Date().toISOString().split("T")[0],
+    payment_method: "Bank Transfer",
+    bank_ref: "",
+    notes: "",
+  });
+  const [genItems, setGenItems] = useState<Array<{ description: string; amount: string }>>([
+    { description: "", amount: "" },
+  ]);
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState("");
+
   // Admin Queue State
   const [vouchers, setVouchers] = useState<VoucherItem[]>([]);
   const [summary, setSummary] = useState({
@@ -319,6 +345,68 @@ export default function VouchersPage() {
       setUploadError(err.message || "Failed to upload voucher.");
     } finally {
       setUploading(false);
+    }
+  };
+
+  const genTotal = genItems.reduce((sum, it) => sum + (parseFloat(it.amount) || 0), 0);
+
+  const handleGenerateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGenError("");
+    setUploadReceipt(null);
+
+    if (!genForm.payee_name.trim()) {
+      setGenError("Payee Name is required.");
+      return;
+    }
+    const validItems = genItems
+      .map((it) => ({ description: it.description.trim(), amount: parseFloat(it.amount) || 0 }))
+      .filter((it) => it.description && it.amount > 0);
+
+    if (validItems.length === 0) {
+      setGenError("Please add at least one line item with a description and positive amount.");
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/generate`, {
+        method: "POST",
+        headers: getJsonHeaders(),
+        body: JSON.stringify({
+          ...genForm,
+          payee_name: genForm.payee_name.trim(),
+          voucher_no: genForm.voucher_no.trim() || undefined,
+          notes: genForm.notes.trim(),
+          items: validItems,
+          amount: validItems.reduce((s, i) => s + i.amount, 0),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to generate voucher.");
+      }
+
+      setUploadReceipt(data.reference);
+      setGenForm({
+        doc_type: "Payment Voucher",
+        voucher_no: "",
+        payee_name: "",
+        currency: "PKR",
+        company_program: "",
+        payment_date: new Date().toISOString().split("T")[0],
+        payment_method: "Bank Transfer",
+        bank_ref: "",
+        notes: "",
+      });
+      setGenItems([{ description: "", amount: "" }]);
+      if (isAdminOrChairman) {
+        fetchVouchers();
+      }
+    } catch (err: any) {
+      setGenError(err.message || "Failed to generate voucher.");
+    } finally {
+      setGenerating(false);
     }
   };
 
@@ -659,14 +747,18 @@ export default function VouchersPage() {
           )}
           <button
             type="button"
-            onClick={() => setActiveTab("upload")}
+            onClick={() => {
+              setActiveTab("upload");
+              setVoucherMode("choose");
+              setUploadReceipt(null);
+            }}
             className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               activeTab === "upload"
                 ? "bg-indigo-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100"
             }`}
           >
-            <Upload size={13} /> Upload Voucher
+            <FilePlus2 size={13} /> Submit Voucher
           </button>
           {isAdminOrChairman && (
             <button
@@ -695,7 +787,7 @@ export default function VouchersPage() {
         </div>
       </div>
 
-      {/* ════════════════ TAB 1: UPLOAD VOUCHER (ALL USERS) ════════════════ */}
+      {/* ════════════════ TAB 1: SUBMIT VOUCHER (2-OPTION CHOICE: UPLOAD OR GENERATE) ════════════════ */}
       {activeTab === "upload" && (
         <div className="max-w-3xl mx-auto space-y-5">
           {/* Privacy Notice */}
@@ -708,7 +800,7 @@ export default function VouchersPage() {
                 Strict Confidentiality Enabled
               </h3>
               <p className="text-xs text-indigo-800/90 mt-0.5 leading-relaxed">
-                Any team member can upload a voucher, cheque, or invoice here. Once submitted,{" "}
+                Any team member can upload or generate a voucher here. Once submitted,{" "}
                 <strong>all vouchers are strictly visible only to Admin / Chairman</strong> for review,
                 digital E-Stamping, and archiving.
               </p>
@@ -735,13 +827,327 @@ export default function VouchersPage() {
             </div>
           )}
 
+          {/* STEP 1: ASK USER TO CHOOSE OPTION */}
+          {voucherMode === "choose" && (
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+              <div className="text-center max-w-md mx-auto">
+                <h2 className="text-lg sm:text-xl font-black text-slate-900">
+                  How would you like to submit?
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  Choose whether you already have a voucher/cheque file or want the system to generate an official PDF voucher for you.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Option 1: Upload Existing Voucher */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadError("");
+                    setUploadReceipt(null);
+                    setVoucherMode("upload");
+                  }}
+                  className="group text-left p-6 rounded-2xl border-2 border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/30 transition-all cursor-pointer flex flex-col justify-between gap-4 shadow-xs hover:shadow-md"
+                >
+                  <div>
+                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 group-hover:bg-indigo-600 text-indigo-600 group-hover:text-white flex items-center justify-center transition-colors mb-4">
+                      <Upload size={22} />
+                    </div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Upload Existing Voucher
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                      I already have a prepared PDF or scanned image of the voucher, cheque, or invoice ready to upload.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
+                    Upload PDF / Image <ArrowRight size={14} />
+                  </span>
+                </button>
+
+                {/* Option 2: System-Generated Voucher */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenError("");
+                    setUploadReceipt(null);
+                    setVoucherMode("generate");
+                  }}
+                  className="group text-left p-6 rounded-2xl border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all cursor-pointer flex flex-col justify-between gap-4 shadow-xs hover:shadow-md"
+                >
+                  <div>
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-50 group-hover:bg-emerald-600 text-emerald-600 group-hover:text-white flex items-center justify-center transition-colors mb-4">
+                      <FilePlus2 size={22} />
+                    </div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Generate New Voucher
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                      Enter details and line items — the system automatically builds an official Al Rahim Group PDF voucher with amount in words.
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-600 group-hover:translate-x-0.5 transition-transform">
+                    Generate Official PDF <ArrowRight size={14} />
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2B: SYSTEM-GENERATED VOUCHER FORM */}
+          {voucherMode === "generate" && (
+            <form
+              onSubmit={handleGenerateSubmit}
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FilePlus2 size={16} className="text-emerald-600" /> Generate Official Voucher PDF
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setVoucherMode("choose")}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-indigo-600 cursor-pointer"
+                >
+                  <ArrowLeft size={13} /> Change Option
+                </button>
+              </div>
+
+              {genError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {genError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Document Type *
+                  </label>
+                  <select
+                    value={genForm.doc_type}
+                    onChange={(e) => setGenForm({ ...genForm, doc_type: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  >
+                    {DOC_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Voucher No. (optional — auto-generated if blank)
+                  </label>
+                  <input
+                    value={genForm.voucher_no}
+                    onChange={(e) => setGenForm({ ...genForm, voucher_no: e.target.value })}
+                    placeholder="Auto e.g., PV-2026-4821"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Payee / Paid To *
+                  </label>
+                  <input
+                    required
+                    value={genForm.payee_name}
+                    onChange={(e) => setGenForm({ ...genForm, payee_name: e.target.value })}
+                    placeholder="Person or vendor name"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Company / Program
+                  </label>
+                  <select
+                    value={genForm.company_program}
+                    onChange={(e) => setGenForm({ ...genForm, company_program: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  >
+                    <option value="">General / Head Office</option>
+                    {programs.map((p) => (
+                      <option key={p.id} value={p.name}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Payment Method
+                  </label>
+                  <select
+                    value={genForm.payment_method}
+                    onChange={(e) => setGenForm({ ...genForm, payment_method: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  >
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cheque">Cheque</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Online Payment">Online Payment</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Bank / Cheque Ref #
+                  </label>
+                  <input
+                    value={genForm.bank_ref}
+                    onChange={(e) => setGenForm({ ...genForm, bank_ref: e.target.value })}
+                    placeholder="e.g., HBL / CHQ-1029"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Payment Date
+                  </label>
+                  <input
+                    type="date"
+                    value={genForm.payment_date}
+                    onChange={(e) => setGenForm({ ...genForm, payment_date: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* Line Items Builder */}
+              <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    Line Items / Particulars *
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={genForm.currency}
+                      onChange={(e) => setGenForm({ ...genForm, currency: e.target.value })}
+                      className="px-2 py-1 text-xs font-bold bg-white border border-slate-200 rounded-lg outline-none"
+                    >
+                      {CURRENCIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setGenItems([...genItems, { description: "", amount: "" }])}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <Plus size={12} /> Add Row
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {genItems.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        required
+                        value={item.description}
+                        onChange={(e) => {
+                          const next = [...genItems];
+                          next[idx].description = e.target.value;
+                          setGenItems(next);
+                        }}
+                        placeholder={`Description / item #${idx + 1}`}
+                        className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:border-emerald-500"
+                      />
+                      <input
+                        required
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={item.amount}
+                        onChange={(e) => {
+                          const next = [...genItems];
+                          next[idx].amount = e.target.value;
+                          setGenItems(next);
+                        }}
+                        placeholder="Amount"
+                        className="w-28 sm:w-36 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:border-emerald-500 text-right font-semibold"
+                      />
+                      {genItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setGenItems(genItems.filter((_, i) => i !== idx))}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          title="Remove row"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-600">Calculated Total</span>
+                  <span className="text-base font-black text-emerald-700">
+                    {genForm.currency} {genTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Notes / Remarks (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={genForm.notes}
+                  onChange={(e) => setGenForm({ ...genForm, notes: e.target.value })}
+                  placeholder="Additional remarks for Chairman review..."
+                  className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-emerald-500 resize-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={generating}
+                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-sm shadow-emerald-200 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <FilePlus2 size={16} />
+                {generating
+                  ? "Generating Official PDF..."
+                  : "Generate Official Voucher & Submit for Approval"}
+              </button>
+            </form>
+          )}
+
+          {/* STEP 2A: UPLOAD EXISTING VOUCHER FORM */}
+          {voucherMode === "upload" && (
           <form
             onSubmit={handleUploadSubmit}
             className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-4"
           >
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2 pb-3 border-b border-slate-100">
-              <Upload size={16} className="text-indigo-600" /> Submit Voucher / Cheque
-            </h2>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Upload size={16} className="text-indigo-600" /> Upload Existing Voucher / Cheque
+              </h2>
+              <button
+                type="button"
+                onClick={() => setVoucherMode("choose")}
+                className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-indigo-600 cursor-pointer"
+              >
+                <ArrowLeft size={13} /> Change Option
+              </button>
+            </div>
 
             {uploadError && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
@@ -918,6 +1324,7 @@ export default function VouchersPage() {
               </button>
             </div>
           </form>
+          )}
         </div>
       )}
 

@@ -605,6 +605,519 @@ const uploadVoucher = async (req, res) => {
 };
 
 /* =========================================================
+   HELPER: Convert numeric amount to English words
+========================================================= */
+const numberToWords = (num) => {
+  const n = Math.floor(Math.abs(Number(num) || 0));
+  if (n === 0) return "Zero";
+  const ones = [
+    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+    "Seventeen", "Eighteen", "Nineteen",
+  ];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+  const helper = (val) => {
+    if (val === 0) return "";
+    if (val < 20) return ones[val] + " ";
+    if (val < 100) return tens[Math.floor(val / 10)] + " " + helper(val % 10);
+    return ones[Math.floor(val / 100)] + " Hundred " + helper(val % 100);
+  };
+
+  let result = "";
+  let rem = n;
+  if (Math.floor(rem / 1000000000) > 0) {
+    result += helper(Math.floor(rem / 1000000000)) + "Billion ";
+    rem %= 1000000000;
+  }
+  if (Math.floor(rem / 1000000) > 0) {
+    result += helper(Math.floor(rem / 1000000)) + "Million ";
+    rem %= 1000000;
+  }
+  if (Math.floor(rem / 1000) > 0) {
+    result += helper(Math.floor(rem / 1000)) + "Thousand ";
+    rem %= 1000;
+  }
+  result += helper(rem);
+  return result.trim();
+};
+
+/* =========================================================
+   HELPER: Generate Official Al Rahim Group Voucher PDF
+========================================================= */
+const generateVoucherPdf = async ({
+  docType,
+  voucherNo,
+  payeeName,
+  totalAmount,
+  currency,
+  companyProgram,
+  paymentDate,
+  paymentMethod,
+  bankRef,
+  notes,
+  items,
+  preparedByName,
+}) => {
+  const safe = (s) =>
+    String(s || "")
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[\u2022]/g, "|")
+      .replace(/[^\x20-\x7E]/g, "");
+
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([595.28, 841.89]); // A4 portrait
+  const { width, height } = page.getSize();
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+  const navy = rgb(0.06, 0.09, 0.16);
+  const indigo = rgb(0.31, 0.27, 0.9);
+  const slate = rgb(0.35, 0.4, 0.48);
+  const border = rgb(0.84, 0.87, 0.91);
+  const lightBg = rgb(0.96, 0.97, 0.99);
+
+  // Outer Frame
+  page.drawRectangle({
+    x: 28,
+    y: 28,
+    width: width - 56,
+    height: height - 56,
+    borderColor: border,
+    borderWidth: 1.2,
+  });
+
+  // Top Header Band
+  page.drawRectangle({
+    x: 28,
+    y: height - 118,
+    width: width - 56,
+    height: 90,
+    color: navy,
+  });
+  page.drawRectangle({
+    x: 28,
+    y: height - 122,
+    width: width - 56,
+    height: 4,
+    color: indigo,
+  });
+
+  page.drawText("AL RAHIM GROUP", {
+    x: 48,
+    y: height - 68,
+    size: 20,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText("OFFICIAL FINANCE & ACCOUNTS VOUCHER", {
+    x: 48,
+    y: height - 86,
+    size: 9,
+    font: fontRegular,
+    color: rgb(0.75, 0.8, 0.92),
+  });
+
+  // Doc Type Pill on right
+  page.drawText(safe(docType).toUpperCase(), {
+    x: width - 210,
+    y: height - 66,
+    size: 13,
+    font: fontBold,
+    color: rgb(0.75, 0.82, 1),
+  });
+  page.drawText(safe(`No: ${voucherNo}`), {
+    x: width - 210,
+    y: height - 84,
+    size: 10.5,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText(safe(`Date: ${paymentDate || new Date().toISOString().split("T")[0]}`), {
+    x: width - 210,
+    y: height - 100,
+    size: 9,
+    font: fontRegular,
+    color: rgb(0.8, 0.84, 0.92),
+  });
+
+  // Meta Info Grid
+  let curY = height - 150;
+  const drawField = (label, val, xPos, yPos, w = 240) => {
+    page.drawRectangle({
+      x: xPos,
+      y: yPos - 26,
+      width: w,
+      height: 36,
+      color: lightBg,
+      borderColor: border,
+      borderWidth: 0.7,
+    });
+    page.drawText(safe(label).toUpperCase(), {
+      x: xPos + 10,
+      y: yPos - 1,
+      size: 6.8,
+      font: fontBold,
+      color: slate,
+    });
+    page.drawText(safe(val).slice(0, 40), {
+      x: xPos + 10,
+      y: yPos - 16,
+      size: 10,
+      font: fontBold,
+      color: navy,
+    });
+  };
+
+  drawField("Payee / Paid To", payeeName, 48, curY, 244);
+  drawField("Company / Program", companyProgram || "General / Head Office", 304, curY, 244);
+  curY -= 48;
+  drawField("Payment Method", paymentMethod || "Bank Transfer", 48, curY, 244);
+  drawField("Bank / Cheque / Ref #", bankRef || "-", 304, curY, 244);
+
+  // Line Items Table
+  curY -= 66;
+  page.drawRectangle({
+    x: 48,
+    y: curY - 22,
+    width: width - 96,
+    height: 24,
+    color: navy,
+  });
+  page.drawText("#", { x: 58, y: curY - 14, size: 8.5, font: fontBold, color: rgb(1, 1, 1) });
+  page.drawText("PARTICULARS / DESCRIPTION", {
+    x: 84,
+    y: curY - 14,
+    size: 8.5,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+  page.drawText(safe(`AMOUNT (${currency})`), {
+    x: width - 155,
+    y: curY - 14,
+    size: 8.5,
+    font: fontBold,
+    color: rgb(1, 1, 1),
+  });
+
+  curY -= 22;
+  const rows = items && items.length > 0 ? items : [{ description: notes || `${docType} payment to ${payeeName}`, amount: totalAmount }];
+
+  rows.slice(0, 12).forEach((item, idx) => {
+    const rowH = 28;
+    page.drawRectangle({
+      x: 48,
+      y: curY - rowH,
+      width: width - 96,
+      height: rowH,
+      color: idx % 2 === 0 ? rgb(1, 1, 1) : lightBg,
+      borderColor: border,
+      borderWidth: 0.6,
+    });
+    page.drawText(String(idx + 1), {
+      x: 58,
+      y: curY - 18,
+      size: 9,
+      font: fontRegular,
+      color: slate,
+    });
+    page.drawText(safe(item.description || "-").slice(0, 62), {
+      x: 84,
+      y: curY - 18,
+      size: 9.2,
+      font: fontRegular,
+      color: navy,
+    });
+    page.drawText(
+      Number(item.amount || 0).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+      {
+        x: width - 155,
+        y: curY - 18,
+        size: 9.2,
+        font: fontBold,
+        color: navy,
+      }
+    );
+    curY -= rowH;
+  });
+
+  // Total Row
+  const totalH = 34;
+  page.drawRectangle({
+    x: 48,
+    y: curY - totalH,
+    width: width - 96,
+    height: totalH,
+    color: rgb(0.93, 0.94, 1),
+    borderColor: indigo,
+    borderWidth: 1,
+  });
+  page.drawText("TOTAL AMOUNT", {
+    x: 84,
+    y: curY - 21,
+    size: 10.5,
+    font: fontBold,
+    color: indigo,
+  });
+  page.drawText(
+    safe(
+      `${currency} ${Number(totalAmount || 0).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+    ),
+    {
+      x: width - 185,
+      y: curY - 21,
+      size: 12,
+      font: fontBold,
+      color: navy,
+    }
+  );
+  curY -= totalH + 22;
+
+  // Amount in Words
+  page.drawRectangle({
+    x: 48,
+    y: curY - 30,
+    width: width - 96,
+    height: 36,
+    color: lightBg,
+    borderColor: border,
+    borderWidth: 0.7,
+  });
+  page.drawText("AMOUNT IN WORDS:", {
+    x: 58,
+    y: curY - 6,
+    size: 7.2,
+    font: fontBold,
+    color: slate,
+  });
+  page.drawText(safe(`${currency} ${numberToWords(totalAmount)} Only`).slice(0, 82), {
+    x: 58,
+    y: curY - 21,
+    size: 9.5,
+    font: fontBold,
+    color: navy,
+  });
+
+  if (notes && items && items.length > 0) {
+    curY -= 54;
+    page.drawText("NOTES / REMARKS:", {
+      x: 48,
+      y: curY,
+      size: 7.5,
+      font: fontBold,
+      color: slate,
+    });
+    page.drawText(safe(notes).slice(0, 95), {
+      x: 48,
+      y: curY - 14,
+      size: 9,
+      font: fontRegular,
+      color: navy,
+    });
+  }
+
+  // Signature Boxes (Bottom area — leaves space above bottom-right for Chairman E-Stamp)
+  const sigY = 148;
+  const sigLabels = ["Prepared By", "Checked By (Finance)", "Approved By (Chairman)"];
+  const sigSub = [safe(preparedByName || "Staff Member"), "Signature & Date", "E-Stamp Area"];
+  sigLabels.forEach((label, i) => {
+    const sx = 48 + i * 172;
+    page.drawLine({
+      start: { x: sx, y: sigY },
+      end: { x: sx + 148, y: sigY },
+      thickness: 0.8,
+      color: slate,
+    });
+    page.drawText(label, {
+      x: sx,
+      y: sigY - 13,
+      size: 8.5,
+      font: fontBold,
+      color: navy,
+    });
+    page.drawText(sigSub[i].slice(0, 26), {
+      x: sx,
+      y: sigY - 25,
+      size: 7.5,
+      font: fontRegular,
+      color: slate,
+    });
+  });
+
+  // Footer
+  page.drawText("System-Generated by Al Rahim Group Project Intelligence Portal • Pending Chairman E-Stamp Approval", {
+    x: 48,
+    y: 44,
+    size: 7,
+    font: fontRegular,
+    color: slate,
+  });
+
+  const pdfBytes = await pdfDoc.save();
+  return Buffer.from(pdfBytes);
+};
+
+/* =========================================================
+   POST /api/vouchers/generate
+   ANY authenticated user can generate an official Voucher PDF
+========================================================= */
+const createGeneratedVoucher = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+
+    const {
+      doc_type,
+      voucher_no,
+      payee_name,
+      amount,
+      currency,
+      company_program,
+      payment_date,
+      payment_method,
+      bank_ref,
+      notes,
+      items,
+    } = req.body;
+
+    if (!payee_name || !String(payee_name).trim()) {
+      return res.status(400).json({ success: false, message: "Payee Name is required." });
+    }
+
+    const finalDocType = ALLOWED_DOC_TYPES.includes(doc_type) ? doc_type : "Payment Voucher";
+    const finalCurrency = ["PKR", "USD", "AED", "SAR", "EUR", "GBP"].includes(currency)
+      ? currency
+      : "PKR";
+
+    // Parse optional line items
+    const validItems = Array.isArray(items)
+      ? items
+          .map((it) => ({
+            description: String(it?.description || "").trim(),
+            amount: parseFloat(it?.amount) || 0,
+          }))
+          .filter((it) => it.description && it.amount > 0)
+      : [];
+
+    const itemsSum = validItems.reduce((acc, it) => acc + it.amount, 0);
+    const numericAmount = validItems.length > 0 ? itemsSum : parseFloat(amount);
+
+    if (Number.isNaN(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid positive amount (or line items with amounts).",
+      });
+    }
+
+    const prefixMap = {
+      "Payment Voucher": "PV",
+      Cheque: "CHQ",
+      "Petty Cash": "PCV",
+      "Bank Transfer": "BTR",
+      Invoice: "INV",
+      "Purchase Order": "PO",
+    };
+    const prefix = prefixMap[finalDocType] || "VCH";
+    const cleanNo =
+      voucher_no && String(voucher_no).trim()
+        ? String(voucher_no).trim()
+        : `${prefix}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    // Duplicate check
+    const dupCheck = await pool.query(
+      `SELECT id, status FROM vouchers WHERE LOWER(voucher_no) = LOWER($1) AND status != 'Voided' LIMIT 1`,
+      [cleanNo]
+    );
+    if (dupCheck.rows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: `Duplicate detected: Voucher/Cheque No. "${cleanNo}" already exists (Status: ${dupCheck.rows[0].status}).`,
+      });
+    }
+
+    const pdfBuffer = await generateVoucherPdf({
+      docType: finalDocType,
+      voucherNo: cleanNo,
+      payeeName: String(payee_name).trim(),
+      totalAmount: numericAmount,
+      currency: finalCurrency,
+      companyProgram: String(company_program || "").trim(),
+      paymentDate: payment_date ? String(payment_date).split("T")[0] : new Date().toISOString().split("T")[0],
+      paymentMethod: String(payment_method || "Bank Transfer").trim(),
+      bankRef: String(bank_ref || "").trim(),
+      notes: String(notes || "").trim(),
+      items: validItems,
+      preparedByName: req.user?.full_name || "Staff Member",
+    });
+
+    const id = `vch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const fileName = `${cleanNo.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
+
+    const inserted = await pool.query(
+      `
+      INSERT INTO vouchers (
+        id, doc_type, voucher_no, payee_name, amount, currency,
+        company_program, payment_date, notes, status,
+        original_file_name, original_mime_type, original_file_size, original_file_data,
+        uploaded_by, uploaded_by_name, uploaded_by_email
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', $10, 'application/pdf', $11, $12, $13, $14, $15)
+      RETURNING id, doc_type, voucher_no, status, created_at
+      `,
+      [
+        id,
+        finalDocType,
+        cleanNo,
+        String(payee_name).trim(),
+        numericAmount,
+        finalCurrency,
+        String(company_program || "").trim(),
+        payment_date ? String(payment_date).split("T")[0] : new Date().toISOString().split("T")[0],
+        String(notes || "").trim(),
+        fileName,
+        pdfBuffer.length,
+        pdfBuffer,
+        req.user?.id || "unknown",
+        req.user?.full_name || "Staff Member",
+        req.user?.email || "",
+      ]
+    );
+
+    await logAudit({
+      voucherId: id,
+      action: "GENERATED",
+      user: req.user,
+      comment: `System-generated ${finalDocType} #${cleanNo} (${finalCurrency} ${numericAmount.toLocaleString()}) submitted for Chairman approval.`,
+    });
+
+    notifyAdminsAndChairman({
+      actorId: req.user?.id,
+      actorName: req.user?.full_name || "Staff Member",
+      title: `New Generated ${finalDocType} #${cleanNo}`,
+      message: `${req.user?.full_name || "A team member"} generated ${finalDocType} #${cleanNo} for ${payee_name} (${finalCurrency} ${numericAmount.toLocaleString()}).`,
+      entityId: id,
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      message: "Voucher generated and submitted securely for Chairman approval!",
+      reference: inserted.rows[0],
+    });
+  } catch (error) {
+    console.error("createGeneratedVoucher error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to generate voucher PDF: " + (error.message || "Unknown error"),
+    });
+  }
+};
+
+/* =========================================================
    GET /api/vouchers
    STRICTLY Admin / Chairman only
 ========================================================= */
@@ -1170,6 +1683,7 @@ module.exports = {
   ensureVoucherTables,
   verifyAccessPin,
   uploadVoucher,
+  createGeneratedVoucher,
   getVouchers,
   getStampSettings,
   updateStampSettings,
