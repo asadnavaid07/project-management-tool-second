@@ -147,6 +147,12 @@ export default function VouchersPage() {
     isAdminOrChairman ? "queue" : "upload"
   );
 
+  // Mandatory PIN Gate (required for ALL users every time they open the Vouchers tab)
+  const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [gatePin, setGatePin] = useState("");
+  const [gateError, setGateError] = useState("");
+  const [gateBusy, setGateBusy] = useState(false);
+
   // Sync default tab once user loads
   useEffect(() => {
     if (user && !isAdminOrChairman) {
@@ -252,13 +258,14 @@ export default function VouchersPage() {
   }, [isAdminOrChairman]);
 
   useEffect(() => {
+    if (!pinUnlocked) return;
     if (isAdminOrChairman && activeTab === "queue") {
       fetchVouchers();
     }
     if (isAdminOrChairman && activeTab === "settings") {
       fetchStampSettings();
     }
-  }, [isAdminOrChairman, activeTab, fetchVouchers, fetchStampSettings]);
+  }, [pinUnlocked, isAdminOrChairman, activeTab, fetchVouchers, fetchStampSettings]);
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,7 +447,91 @@ export default function VouchersPage() {
     }
   };
 
+  const handleUnlockVouchers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!gatePin.trim()) {
+      setGateError("Please enter the PIN code to open Vouchers.");
+      return;
+    }
+    setGateBusy(true);
+    setGateError("");
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/verify-pin`, {
+        method: "POST",
+        headers: getJsonHeaders(),
+        body: JSON.stringify({ pin: gatePin.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Invalid PIN code. Access denied.");
+      }
+      setPinUnlocked(true);
+      setGatePin("");
+      setGateError("");
+    } catch (err: any) {
+      setGateError(err.message || "Invalid PIN code.");
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
   const tokenParam = encodeURIComponent(getToken());
+
+  if (!pinUnlocked) {
+    return (
+      <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden">
+          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-6 py-7 text-center text-white">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center mx-auto mb-3.5">
+              <Lock size={26} className="text-emerald-300" />
+            </div>
+            <h1 className="text-lg font-extrabold tracking-tight">Vouchers Vault Locked</h1>
+            <p className="text-xs text-slate-300 mt-1">
+              Enter the security PIN code to access Vouchers &amp; Cheques.
+            </p>
+          </div>
+
+          <form onSubmit={handleUnlockVouchers} className="p-6 space-y-4">
+            {gateError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold text-center">
+                {gateError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 text-center uppercase tracking-wider">
+                Security PIN Code (4–6 digits)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoFocus
+                maxLength={6}
+                required
+                value={gatePin}
+                onChange={(e) => setGatePin(e.target.value.replace(/\D/g, ""))}
+                placeholder="••••"
+                className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-[0.5em] bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={gateBusy}
+              className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-sm shadow-indigo-200 disabled:opacity-60 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <KeyRound size={16} />
+              {gateBusy ? "Verifying PIN..." : "Unlock Vouchers Tab"}
+            </button>
+
+            <p className="text-[11px] text-slate-400 text-center">
+              Protected for all users. PIN is required every time this tab is opened.
+            </p>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1500px] mx-auto space-y-6">
@@ -499,6 +590,17 @@ export default function VouchersPage() {
               <Settings size={13} /> E-Stamp &amp; PIN
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              setPinUnlocked(false);
+              setSelectedVoucher(null);
+            }}
+            className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+            title="Lock Vouchers Vault"
+          >
+            <Lock size={13} /> Lock
+          </button>
         </div>
       </div>
 

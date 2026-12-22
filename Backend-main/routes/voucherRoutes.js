@@ -3,6 +3,7 @@ const multer = require("multer");
 const router = express.Router();
 const { authenticate } = require("../middleware/authMiddleware");
 const {
+  verifyAccessPin,
   uploadVoucher,
   getVouchers,
   getStampSettings,
@@ -48,6 +49,9 @@ const stampUpload = multer({
 });
 
 router.use(authenticate);
+
+// ANY authenticated user must verify PIN to open the Vouchers tab
+router.post("/verify-pin", verifyAccessPin);
 
 // ANY authenticated user can upload a voucher/cheque
 router.post("/upload", upload.single("file"), uploadVoucher);

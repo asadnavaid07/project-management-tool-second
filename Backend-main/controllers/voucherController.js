@@ -110,6 +110,50 @@ const isAdminOrChairman = (user) => {
   return role.includes("admin") || role.includes("chairman");
 };
 
+/* =========================================================
+   POST /api/vouchers/verify-pin
+   ANY authenticated user must pass PIN gate before opening Vouchers tab
+========================================================= */
+const verifyAccessPin = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    const { pin } = req.body;
+    if (!pin || !String(pin).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "PIN code is required to access Vouchers.",
+      });
+    }
+
+    const stampRes = await pool.query(`SELECT pin_hash FROM company_stamps WHERE id = $1`, [
+      DEFAULT_STAMP_ID,
+    ]);
+    const stampRow = stampRes.rows[0];
+    const pinValid = stampRow?.pin_hash
+      ? await bcrypt.compare(String(pin).trim(), stampRow.pin_hash)
+      : String(pin).trim() === DEFAULT_APPROVAL_PIN;
+
+    if (!pinValid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid PIN code. Access denied.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      verified: true,
+      message: "PIN verified.",
+    });
+  } catch (error) {
+    console.error("verifyAccessPin error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to verify PIN.",
+    });
+  }
+};
+
 const formatPKTDateTime = (dateObj = new Date()) => {
   try {
     return new Intl.DateTimeFormat("en-GB", {
@@ -1124,6 +1168,7 @@ const voidVoucher = async (req, res) => {
 
 module.exports = {
   ensureVoucherTables,
+  verifyAccessPin,
   uploadVoucher,
   getVouchers,
   getStampSettings,
