@@ -52,7 +52,7 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
       { label: "Team Performance", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
-      { label: "Vouchers & E-Stamp", href: "/vouchers", icon: FileCheck2 },
+      { label: "Vouchers & E-Stamp", href: "/vouchers", icon: FileCheck2, badge: "Soon" },
     ],
   },
 ];
@@ -81,7 +81,7 @@ const MEMBER_NAV_GROUPS: NavGroup[] = [
       { label: "My Velocity & Stats", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
-      { label: "Upload Voucher", href: "/vouchers", icon: FileCheck2 },
+      { label: "Upload Voucher", href: "/vouchers", icon: FileCheck2, badge: "Soon" },
     ],
   },
 ];
@@ -237,8 +237,12 @@ export default function Sidebar() {
                         />
                         <span className="truncate">{item.label}</span>
                       </div>
-                      {item.badge && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                      {item.badge && !(item.href === "/vouchers" && (isAdmin || role.includes("chairman"))) && (
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                          item.badge === "Soon"
+                            ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                            : "bg-indigo-500/20 text-indigo-300 border-indigo-500/30"
+                        }`}>
                           {item.badge}
                         </span>
                       )}

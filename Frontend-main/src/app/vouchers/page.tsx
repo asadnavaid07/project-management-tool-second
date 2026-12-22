@@ -477,6 +477,55 @@ export default function VouchersPage() {
 
   const tokenParam = encodeURIComponent(getToken());
 
+  // Wait briefly until user loads so Admin doesn't flash the Coming Soon screen
+  if (!user) {
+    return (
+      <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-6 text-slate-400 text-sm">
+        Loading...
+      </div>
+    );
+  }
+
+  // Disabled for all non-admin users — show Coming Soon note from Asad Navaid
+  if (!isAdminOrChairman) {
+    return (
+      <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden text-center">
+          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-6 py-10 text-white relative overflow-hidden">
+            <div className="w-16 h-16 rounded-2xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center mx-auto mb-4">
+              <Clock size={30} className="text-indigo-300" />
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.2em] text-amber-300 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full mb-3">
+              Under Rollout
+            </span>
+            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
+              COMING SOON
+            </h1>
+            <p className="text-xs text-slate-300 mt-2">
+              Vouchers &amp; Cheques E-Approval System
+            </p>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-4">
+            <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-5 text-left space-y-2">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-700">
+                Note from Asad Navaid
+              </p>
+              <p className="text-sm text-slate-700 leading-relaxed">
+                The <strong>Vouchers &amp; Cheques E-Approval System</strong> is currently
+                disabled for general access while final testing and setup are underway. It
+                will be activated for everyone shortly.
+              </p>
+              <p className="text-xs font-bold text-slate-900 pt-1">
+                — Asad Navaid
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!pinUnlocked) {
     return (
       <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
