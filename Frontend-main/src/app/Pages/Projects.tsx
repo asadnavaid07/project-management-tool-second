@@ -246,6 +246,16 @@ export default function Projects() {
     if (statusFilter === "completed") return ok && (s.includes("complet") || s === "done");
     if (statusFilter === "on hold") return ok && s.includes("hold");
     return ok;
+  }).sort((a, b) => {
+    const score = (p: Project) => {
+      const s = (p.status || "").toLowerCase();
+      if (typeof p.progress === "number" && p.progress > 0) return p.progress;
+      if (s.includes("complet") || s === "done") return 100;
+      return Number(p.progress || 0);
+    };
+    const diff = score(b) - score(a);
+    if (diff !== 0) return diff;
+    return (a.name || "").localeCompare(b.name || "");
   });
 
   const scopedProjects = selectedProgram
