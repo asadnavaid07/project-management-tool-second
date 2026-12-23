@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
-  Bell, Search, LogOut, ChevronDown, Layers, Check,
+  Bell, LogOut, ChevronDown, Layers, Check,
   Menu, CheckSquare, FolderKanban, AlertTriangle, Clock,
   CheckCheck, Trash2, X, Volume2, VolumeX, BellRing, MessageSquare
 } from "lucide-react";
@@ -605,19 +605,6 @@ export default function TopBar() {
 
         {/* Right side */}
         <div className="flex items-center gap-3">
-          {/* Search */}
-          <div className="relative hidden lg:block">
-            <Search
-              size={14}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
-            />
-            <input
-              type="text"
-              placeholder="Search across workspace..."
-              className="w-48 xl:w-64 bg-gray-50 border border-gray-200 text-sm rounded-lg pl-8 pr-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 focus:bg-white transition-all placeholder:text-gray-400"
-            />
-          </div>
-
           {/* Auto-Azan & Prayer Times Widget (only active while logged in) */}
           {user?.id && <AzanWidget />}
 
