@@ -409,176 +409,100 @@ const applyEStampToFile = async ({
 
   const stampedDateStr = formatPKTDateTime(new Date());
   const emeraldDark = rgb(0.02, 0.42, 0.29);
-  const emeraldLight = rgb(0.92, 0.99, 0.95);
-  const slateText = rgb(0.12, 0.16, 0.23);
+  const slateText = rgb(0.18, 0.22, 0.30);
+  const subtleLine = rgb(0.55, 0.60, 0.68);
 
-  // Subtle white translucent backing for legibility
-  targetPage.drawRectangle({
-    x,
-    y,
-    width: stampW,
-    height: stampH,
-    color: emeraldLight,
-    borderColor: emeraldDark,
-    borderWidth: 2,
-    opacity: 0.92,
-  });
+  const safeText = (s) =>
+    String(s || "")
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[\u2022]/g, "|")
+      .replace(/[^\x20-\x7E]/g, "");
 
-  // Inner seal border
-  targetPage.drawRectangle({
-    x: x + 4,
-    y: y + 4,
-    width: stampW - 8,
-    height: stampH - 8,
-    borderColor: emeraldDark,
-    borderWidth: 0.8,
-  });
+  // Resolve official signature image: custom uploaded override or bundled Chairman signature PNG
+  let sigBuffer = stampRow?.stamp_image_data || null;
+  let sigMime = String(stampRow?.stamp_mime_type || "image/png").toLowerCase();
 
-  if (stampRow?.stamp_image_data) {
-    // Draw custom uploaded E-Stamp image + verification strip
+  if (!sigBuffer) {
+    const candidatePaths = [
+      path.join(__dirname, "..", "assets", "chairman-signature.png"),
+      path.join(process.cwd(), "assets", "chairman-signature.png"),
+      path.join(process.cwd(), "Backend-main", "assets", "chairman-signature.png"),
+    ];
+    for (const p of candidatePaths) {
+      if (fs.existsSync(p)) {
+        sigBuffer = fs.readFileSync(p);
+        sigMime = "image/png";
+        break;
+      }
+    }
+  }
+
+  let signatureDrawn = false;
+  if (sigBuffer) {
     try {
-      const sMime = String(stampRow.stamp_mime_type || "").toLowerCase();
-      const sImg = sMime.includes("png")
-        ? await pdfDoc.embedPng(stampRow.stamp_image_data)
-        : await pdfDoc.embedJpg(stampRow.stamp_image_data);
+      const sImg = sigMime.includes("png")
+        ? await pdfDoc.embedPng(sigBuffer)
+        : await pdfDoc.embedJpg(sigBuffer);
       const maxImgW = stampW - 16;
-      const maxImgH = 54;
+      const maxImgH = 62;
       const ratio = Math.min(maxImgW / sImg.width, maxImgH / sImg.height);
       const iw = sImg.width * ratio;
       const ih = sImg.height * ratio;
       targetPage.drawImage(sImg, {
         x: x + (stampW - iw) / 2,
-        y: y + stampH - ih - 8,
+        y: y + 36 + (maxImgH - ih) / 2,
         width: iw,
         height: ih,
       });
-    } catch {
-      // Fallback to text header if custom image fails to embed
-      targetPage.drawText("AL RAHIM GROUP", {
-        x: x + 12,
-        y: y + stampH - 22,
-        size: 11,
-        font: fontBold,
-        color: emeraldDark,
-      });
+      signatureDrawn = true;
+    } catch (sigErr) {
+      console.warn("Signature image embed failed:", sigErr.message);
     }
+  }
 
-    const safeText = (s) =>
-      String(s || "")
-        .replace(/[\u2013\u2014]/g, "-")
-        .replace(/[\u2022]/g, "|")
-        .replace(/[^\x20-\x7E]/g, "");
-
-    targetPage.drawText(safeText(`APPROVED | ${stampedDateStr}`), {
-      x: x + 10,
-      y: y + 23,
-      size: 6.8,
+  if (!signatureDrawn) {
+    targetPage.drawText("APPROVED", {
+      x: x + 12,
+      y: y + stampH - 34,
+      size: 16,
       font: fontBold,
       color: emeraldDark,
     });
-    targetPage.drawText(safeText(`By: ${String(stampedByName || "Chairman").slice(0, 30)}`), {
+  }
+
+  // Clean signature baseline
+  targetPage.drawLine({
+    start: { x: x + 10, y: y + 34 },
+    end: { x: x + stampW - 10, y: y + 34 },
+    thickness: 0.75,
+    color: subtleLine,
+  });
+
+  // Compact approval metadata directly beneath signature
+  targetPage.drawText(safeText(`APPROVED | ${stampedDateStr} PKT`), {
+    x: x + 10,
+    y: y + 23,
+    size: 6.8,
+    font: fontBold,
+    color: emeraldDark,
+  });
+  targetPage.drawText(
+    safeText(`Signed by: ${String(stampedByName || "Chairman").slice(0, 28)}`),
+    {
       x: x + 10,
       y: y + 14,
       size: 6.5,
       font: fontRegular,
       color: slateText,
-    });
-    targetPage.drawText(safeText(`ID: ${verificationCode}`), {
-      x: x + 10,
-      y: y + 6,
-      size: 6.2,
-      font: fontBold,
-      color: slateText,
-    });
-  } else {
-    const safeText = (s) =>
-      String(s || "")
-        .replace(/[\u2013\u2014]/g, "-")
-        .replace(/[\u2022]/g, "|")
-        .replace(/[^\x20-\x7E]/g, "");
-
-    // Generated Official Digital E-Stamp
-    const headerText = safeText(String(stampRow?.label || "AL RAHIM GROUP").toUpperCase()).slice(0, 28);
-    targetPage.drawText(headerText, {
-      x: x + 10,
-      y: y + stampH - 18,
-      size: 7.2,
-      font: fontBold,
-      color: emeraldDark,
-    });
-
-    // Divider line
-    targetPage.drawLine({
-      start: { x: x + 10, y: y + stampH - 23 },
-      end: { x: x + stampW - 10, y: y + stampH - 23 },
-      thickness: 0.7,
-      color: emeraldDark,
-    });
-
-    // Main APPROVED stamp banner
-    const bannerY = y + stampH - 49;
-    targetPage.drawRectangle({
-      x: x + 10,
-      y: bannerY,
-      width: stampW - 20,
-      height: 21,
-      color: emeraldDark,
-    });
-
-    // Crisp vector checkmark inside the banner
-    targetPage.drawLine({
-      start: { x: x + 19, y: bannerY + 10 },
-      end: { x: x + 23, y: bannerY + 6 },
-      thickness: 1.8,
-      color: rgb(1, 1, 1),
-    });
-    targetPage.drawLine({
-      start: { x: x + 23, y: bannerY + 6 },
-      end: { x: x + 30, y: bannerY + 15 },
-      thickness: 1.8,
-      color: rgb(1, 1, 1),
-    });
-
-    targetPage.drawText("APPROVED & E-STAMPED", {
-      x: x + 36,
-      y: bannerY + 7,
-      size: 9.2,
-      font: fontBold,
-      color: rgb(1, 1, 1),
-    });
-
-    targetPage.drawText(safeText(`Authorized By: ${String(stampedByName || "Chairman").slice(0, 24)}`), {
-      x: x + 10,
-      y: y + 36,
-      size: 7.2,
-      font: fontBold,
-      color: slateText,
-    });
-    targetPage.drawText(safeText(`Date/Time: ${stampedDateStr} PKT`), {
-      x: x + 10,
-      y: y + 25,
-      size: 6.6,
-      font: fontRegular,
-      color: slateText,
-    });
-    targetPage.drawText(
-      safeText(`${String(docType || "Voucher").slice(0, 18)} #${String(voucherNo || "").slice(0, 16)}`),
-      {
-        x: x + 10,
-        y: y + 15,
-        size: 6.6,
-        font: fontRegular,
-        color: slateText,
-      }
-    );
-    targetPage.drawText(safeText(`Verify ID: ${verificationCode}`), {
-      x: x + 10,
-      y: y + 6,
-      size: 6.6,
-      font: fontBold,
-      color: emeraldDark,
-    });
-  }
+    }
+  );
+  targetPage.drawText(safeText(`Verify ID: ${verificationCode}`), {
+    x: x + 10,
+    y: y + 5,
+    size: 6.2,
+    font: fontBold,
+    color: slateText,
+  });
 
   const stampedBytes = await pdfDoc.save();
   const pdfBuffer = Buffer.from(stampedBytes);
@@ -1568,7 +1492,7 @@ const getStampSettings = async (req, res) => {
       [DEFAULT_STAMP_ID]
     );
     const row = result.rows[0];
-    let stampPreviewUrl = null;
+    let stampPreviewUrl = "/chairman-signature.png";
     if (row?.stamp_image_data) {
       stampPreviewUrl = `data:${row.stamp_mime_type || "image/png"};base64,${row.stamp_image_data.toString("base64")}`;
     }
