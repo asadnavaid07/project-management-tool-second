@@ -222,6 +222,19 @@ export default function VouchersPage() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [docTypeFilter, setDocTypeFilter] = useState("All");
+  const [uploadedByFilter, setUploadedByFilter] = useState("All");
+  const [periodFilter, setPeriodFilter] = useState("all");
+  const [uploaders, setUploaders] = useState<string[]>([]);
+
+  // Bulk Approval State
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkPin, setBulkPin] = useState("");
+  const [bulkPosition, setBulkPosition] = useState("bottom-right");
+  const [bulkComment, setBulkComment] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
+  const [bulkSuccess, setBulkSuccess] = useState("");
 
   // Review Modal State
   const [selectedVoucher, setSelectedVoucher] = useState<VoucherItem | null>(null);
@@ -249,6 +262,8 @@ export default function VouchersPage() {
       const qs = new URLSearchParams();
       if (statusFilter !== "All") qs.set("status", statusFilter);
       if (docTypeFilter !== "All") qs.set("docType", docTypeFilter);
+      if (uploadedByFilter !== "All") qs.set("uploadedBy", uploadedByFilter);
+      if (periodFilter !== "all") qs.set("period", periodFilter);
       if (search.trim()) qs.set("search", search.trim());
       const res = await fetch(`${API_BASE}/vouchers?${qs.toString()}`, {
         headers: getAuthOnlyHeaders(),
@@ -256,15 +271,107 @@ export default function VouchersPage() {
       if (!res.ok) return;
       const data = await res.json();
       if (data.success) {
-        setVouchers(data.vouchers || []);
+        const list: VoucherItem[] = data.vouchers || [];
+        setVouchers(list);
         if (data.summary) setSummary(data.summary);
+        if (Array.isArray(data.uploaders)) setUploaders(data.uploaders);
+        // Drop any selected IDs that are no longer visible/eligible
+        const eligibleSet = new Set(
+          list
+            .filter((v) => v.status === "Pending" || v.status === "Revision Requested")
+            .map((v) => v.id)
+        );
+        setSelectedIds((prev) => prev.filter((id) => eligibleSet.has(id)));
       }
     } catch (err) {
       console.error("Failed to fetch vouchers:", err);
     } finally {
       setLoadingList(false);
     }
-  }, [isAdminOrChairman, statusFilter, docTypeFilter, search]);
+  }, [isAdminOrChairman, statusFilter, docTypeFilter, uploadedByFilter, periodFilter, search]);
+
+  const eligibleVouchers = vouchers.filter(
+    (v) => v.status === "Pending" || v.status === "Revision Requested"
+  );
+  const allEligibleSelected =
+    eligibleVouchers.length > 0 && eligibleVouchers.every((v) => selectedIds.includes(v.id));
+
+  const toggleSelectAllEligible = () => {
+    if (allEligibleSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(eligibleVouchers.map((v) => v.id));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const selectedVouchers = vouchers.filter((v) => selectedIds.includes(v.id));
+  const hasActiveFilters =
+    statusFilter !== "All" ||
+    docTypeFilter !== "All" ||
+    uploadedByFilter !== "All" ||
+    periodFilter !== "all" ||
+    search.trim() !== "";
+
+  const clearAllFilters = () => {
+    setSearch("");
+    setStatusFilter("All");
+    setDocTypeFilter("All");
+    setUploadedByFilter("All");
+    setPeriodFilter("all");
+  };
+
+  const handleBulkApproveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBulkError("");
+    setBulkSuccess("");
+
+    if (selectedIds.length === 0) {
+      setBulkError("Please select at least one pending voucher.");
+      return;
+    }
+    if (!/^\d{4,6}$/.test(bulkPin.trim())) {
+      setBulkError("Please enter your 4 to 6 digit Chairman Approval PIN.");
+      return;
+    }
+
+    setBulkBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/vouchers/bulk-approve`, {
+        method: "POST",
+        headers: getJsonHeaders(),
+        body: JSON.stringify({
+          voucherIds: selectedIds,
+          pin: bulkPin.trim(),
+          stampPosition: bulkPosition,
+          comment: bulkComment.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Bulk approval failed.");
+      }
+
+      setBulkSuccess(
+        data.message ||
+          `Approved & E-Stamped ${data.approvedCount || 0} voucher(s).`
+      );
+      setSelectedIds([]);
+      setBulkPin("");
+      setBulkComment("");
+      setBulkModalOpen(false);
+      await fetchVouchers();
+    } catch (err) {
+      setBulkError(err instanceof Error ? err.message : "Bulk approval failed.");
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const fetchStampSettings = useCallback(async () => {
     if (!isAdminOrChairman) return;
@@ -1300,8 +1407,8 @@ export default function VouchersPage() {
           </div>
 
           {/* Filters */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px] xl:max-w-sm">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 value={search}
@@ -1316,6 +1423,7 @@ export default function VouchersPage() {
                 value={docTypeFilter}
                 onChange={(e) => setDocTypeFilter(e.target.value)}
                 className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer"
+                aria-label="Filter by document type"
               >
                 <option value="All">All Types</option>
                 {DOC_TYPES.map((t) => (
@@ -1329,6 +1437,7 @@ export default function VouchersPage() {
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer"
+                aria-label="Filter by status"
               >
                 <option value="All">All Statuses</option>
                 <option value="Pending">Pending</option>
@@ -1337,6 +1446,43 @@ export default function VouchersPage() {
                 <option value="Rejected">Rejected</option>
                 <option value="Voided">Voided</option>
               </select>
+
+              <select
+                value={uploadedByFilter}
+                onChange={(e) => setUploadedByFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer max-w-[180px]"
+                aria-label="Filter by uploader"
+              >
+                <option value="All">All Uploaders</option>
+                {uploaders.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={periodFilter}
+                onChange={(e) => setPeriodFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl outline-none cursor-pointer"
+                aria-label="Filter by time period"
+              >
+                <option value="all">All Time</option>
+                <option value="today">Today</option>
+                <option value="week">This Week</option>
+                <option value="month">This Month</option>
+                <option value="last30">Last 30 Days</option>
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="px-2.5 py-2 text-xs font-bold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-xl cursor-pointer transition-colors"
+                >
+                  Clear
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1349,12 +1495,91 @@ export default function VouchersPage() {
             </div>
           </div>
 
+          {/* Bulk Success Banner */}
+          {bulkSuccess && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                <span>{bulkSuccess}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkSuccess("")}
+                className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+                aria-label="Dismiss notification"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* Bulk Action Bar */}
+          {selectedIds.length > 0 && (
+            <div className="bg-indigo-950 text-white rounded-2xl px-4 py-3 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-indigo-500 text-xs font-black">
+                  {selectedIds.length}
+                </span>
+                <div className="text-xs">
+                  <p className="font-bold">
+                    {selectedIds.length} voucher{selectedIds.length > 1 ? "s" : ""} selected for approval
+                  </p>
+                  <p className="text-[11px] text-indigo-200">
+                    Total selected:{" "}
+                    {Object.entries(
+                      selectedVouchers.reduce<Record<string, number>>((acc, v) => {
+                        const cur = v.currency || "PKR";
+                        acc[cur] = (acc[cur] || 0) + Number(v.amount || 0);
+                        return acc;
+                      }, {})
+                    )
+                      .map(([cur, amt]) => `${cur} ${amt.toLocaleString()}`)
+                      .join(" + ")}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-3 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white cursor-pointer transition-colors"
+                >
+                  Clear Selection
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkError("");
+                    setBulkModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-500 hover:bg-emerald-600 text-white shadow-sm cursor-pointer transition-colors"
+                >
+                  <Stamp size={14} /> Approve &amp; E-Stamp Selected
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 pl-4 pr-2 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allEligibleSelected}
+                        disabled={eligibleVouchers.length === 0}
+                        onChange={toggleSelectAllEligible}
+                        className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={
+                          eligibleVouchers.length === 0
+                            ? "No pending vouchers to select"
+                            : "Select all pending vouchers"
+                        }
+                      />
+                    </th>
                     <th className="py-3 px-4">Voucher / Cheque</th>
                     <th className="py-3 px-4">Payee</th>
                     <th className="py-3 px-4">Amount</th>
@@ -1366,19 +1591,42 @@ export default function VouchersPage() {
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {loadingList ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         Loading vouchers...
                       </td>
                     </tr>
                   ) : vouchers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400">
+                      <td colSpan={7} className="py-12 text-center text-slate-400">
                         No vouchers found.
                       </td>
                     </tr>
                   ) : (
-                    vouchers.map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/70 transition-colors">
+                    vouchers.map((v) => {
+                      const isEligible =
+                        v.status === "Pending" || v.status === "Revision Requested";
+                      const isSelected = selectedIds.includes(v.id);
+                      return (
+                      <tr
+                        key={v.id}
+                        className={`transition-colors ${
+                          isSelected ? "bg-indigo-50/50 hover:bg-indigo-50/70" : "hover:bg-slate-50/70"
+                        }`}
+                      >
+                        <td className="py-3 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            disabled={!isEligible}
+                            onChange={() => toggleSelectOne(v.id)}
+                            className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                            title={
+                              isEligible
+                                ? "Select for bulk approval"
+                                : `Cannot bulk approve (${v.status})`
+                            }
+                          />
+                        </td>
                         <td className="py-3 px-4">
                           <p className="font-bold text-slate-900">#{v.voucher_no}</p>
                           <p className="text-[11px] text-slate-400">
@@ -1422,7 +1670,8 @@ export default function VouchersPage() {
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1810,6 +2059,154 @@ export default function VouchersPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ════════════════ BULK APPROVE & E-STAMP MODAL (ADMIN / CHAIRMAN) ════════════════ */}
+      {isAdminOrChairman && bulkModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleBulkApproveSubmit}
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden"
+          >
+            <div className="px-6 py-4 bg-gradient-to-r from-indigo-950 to-slate-900 text-white flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold flex items-center gap-2">
+                  <Stamp size={18} className="text-emerald-400" />
+                  Bulk Approve &amp; E-Stamp
+                </h3>
+                <p className="text-[11px] text-indigo-200 mt-0.5">
+                  Apply your official Chairman E-Stamp to {selectedVouchers.length} selected voucher
+                  {selectedVouchers.length > 1 ? "s" : ""} in one step.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setBulkModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer disabled:opacity-50"
+                aria-label="Close bulk approval modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Selected Vouchers Preview */}
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Selected Vouchers ({selectedVouchers.length})
+                </p>
+                <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/70">
+                  {selectedVouchers.map((v) => (
+                    <div
+                      key={v.id}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-800 truncate">
+                          #{v.voucher_no} — {v.payee_name}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {v.doc_type} • Uploaded by {v.uploaded_by_name}
+                        </p>
+                      </div>
+                      <span className="font-extrabold text-slate-900 whitespace-nowrap">
+                        {v.currency} {Number(v.amount || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {bulkError && (
+                <div className="p-3 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                  {bulkError}
+                </div>
+              )}
+
+              {/* Stamp Position */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  E-Stamp Position
+                </label>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {STAMP_POSITIONS.map((pos) => (
+                    <button
+                      key={pos.key}
+                      type="button"
+                      onClick={() => setBulkPosition(pos.key)}
+                      className={`px-2 py-2 rounded-xl text-[10px] font-bold border transition-all cursor-pointer ${
+                        bulkPosition === pos.key
+                          ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {pos.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Optional Comment */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Approval Comment (Optional)
+                </label>
+                <textarea
+                  value={bulkComment}
+                  onChange={(e) => setBulkComment(e.target.value)}
+                  rows={2}
+                  placeholder="e.g., Bulk approved by Chairman"
+                  className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500 resize-none"
+                />
+              </div>
+
+              {/* Chairman PIN */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                  <KeyRound size={13} className="text-indigo-600" />
+                  Chairman Approval PIN <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={bulkPin}
+                  onChange={(e) => setBulkPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="Enter 4–6 digit PIN"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono tracking-[0.25em] bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => setBulkModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={bulkBusy}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer disabled:opacity-60"
+              >
+                {bulkBusy ? (
+                  <>
+                    <RefreshCw size={14} className="animate-spin" /> Stamping...
+                  </>
+                ) : (
+                  <>
+                    <Stamp size={14} /> Confirm &amp; E-Stamp All ({selectedVouchers.length})
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -13,6 +13,7 @@ const {
   serveOriginalFile,
   serveStampedFile,
   approveAndStampVoucher,
+  bulkApproveAndStampVouchers,
   requestRevisionVoucher,
   rejectVoucher,
   voidVoucher,
@@ -61,6 +62,7 @@ router.post("/generate", createGeneratedVoucher);
 // Admin / Chairman ONLY routes
 router.get("/stamp-settings", getStampSettings);
 router.post("/stamp-settings", stampUpload.single("stampImage"), updateStampSettings);
+router.post("/bulk-approve", bulkApproveAndStampVouchers);
 router.get("/", getVouchers);
 router.get("/:id", getVoucherDetail);
 router.get("/:id/file/original", serveOriginalFile);

@@ -1356,7 +1356,7 @@ const getVouchers = async (req, res) => {
       });
     }
 
-    const { status, docType, search } = req.query;
+    const { status, docType, search, uploadedBy, period } = req.query;
 
     const allRes = await pool.query(`
       SELECT
@@ -1375,6 +1375,9 @@ const getVouchers = async (req, res) => {
     `);
 
     const rows = allRes.rows;
+    const uploaders = Array.from(
+      new Set(rows.map((r) => r.uploaded_by_name).filter(Boolean))
+    ).sort((a, b) => String(a).localeCompare(String(b)));
 
     const summary = {
       total: rows.length,
@@ -1395,6 +1398,30 @@ const getVouchers = async (req, res) => {
     if (docType && docType !== "All") {
       filtered = filtered.filter((r) => r.doc_type === docType);
     }
+    if (uploadedBy && uploadedBy !== "All") {
+      filtered = filtered.filter(
+        (r) => String(r.uploaded_by_name || "") === String(uploadedBy)
+      );
+    }
+    if (period && period !== "all") {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      let cutoff = null;
+      if (period === "today") {
+        cutoff = startOfToday;
+      } else if (period === "week") {
+        const day = now.getDay(); // 0 = Sun
+        const diff = day === 0 ? 6 : day - 1; // start Monday
+        cutoff = new Date(startOfToday.getTime() - diff * 86400000);
+      } else if (period === "month") {
+        cutoff = new Date(now.getFullYear(), now.getMonth(), 1);
+      } else if (period === "last30") {
+        cutoff = new Date(now.getTime() - 30 * 86400000);
+      }
+      if (cutoff) {
+        filtered = filtered.filter((r) => new Date(r.created_at) >= cutoff);
+      }
+    }
     if (search && String(search).trim()) {
       const q = String(search).trim().toLowerCase();
       filtered = filtered.filter(
@@ -1410,6 +1437,7 @@ const getVouchers = async (req, res) => {
     return res.status(200).json({
       success: true,
       summary,
+      uploaders,
       vouchers: filtered,
     });
   } catch (error) {
@@ -1904,6 +1932,162 @@ const voidVoucher = async (req, res) => {
   }
 };
 
+/* =========================================================
+   POST /api/vouchers/bulk-approve
+   STRICTLY Admin / Chairman only — verifies PIN once & stamps multiple vouchers
+========================================================= */
+const bulkApproveAndStampVouchers = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    if (!isAdminOrChairman(req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only Admin / Chairman can bulk approve vouchers.",
+      });
+    }
+
+    const { voucherIds, pin, stampPosition = "bottom-right", comment = "" } = req.body;
+    if (!Array.isArray(voucherIds) || voucherIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select at least one voucher to approve.",
+      });
+    }
+    if (!pin || !String(pin).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Chairman Approval PIN is required for bulk approval.",
+      });
+    }
+
+    const stampRes = await pool.query(`SELECT * FROM company_stamps WHERE id = $1`, [
+      DEFAULT_STAMP_ID,
+    ]);
+    const stampRow = stampRes.rows[0];
+    const pinValid = stampRow?.pin_hash
+      ? await bcrypt.compare(String(pin).trim(), stampRow.pin_hash)
+      : String(pin).trim() === DEFAULT_APPROVAL_PIN;
+
+    if (!pinValid) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Approval PIN. Bulk approval aborted.",
+      });
+    }
+
+    let approvedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const results = [];
+
+    for (const vId of voucherIds) {
+      try {
+        const vRes = await pool.query(`SELECT * FROM vouchers WHERE id = $1`, [vId]);
+        if (vRes.rows.length === 0) {
+          skippedCount++;
+          continue;
+        }
+        const voucher = vRes.rows[0];
+        if (voucher.status === "Approved" || voucher.status === "Voided") {
+          skippedCount++;
+          continue;
+        }
+
+        const verificationCode = `ARG-VCH-${new Date().getFullYear()}-${crypto
+          .randomBytes(3)
+          .toString("hex")
+          .toUpperCase()}`;
+
+        const { pdfBuffer, sha256 } = await applyEStampToFile({
+          fileBuffer: voucher.original_file_data,
+          mimeType: voucher.original_mime_type,
+          stampRow,
+          verificationCode,
+          stampedByName: req.user?.full_name || "Chairman",
+          stampPosition,
+          voucherNo: voucher.voucher_no,
+          docType: voucher.doc_type,
+        });
+
+        const stampedFileName = `STAMPED-${voucher.voucher_no.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
+
+        await pool.query(
+          `
+          UPDATE vouchers
+          SET
+            status = 'Approved',
+            stamped_file_name = $1,
+            stamped_file_data = $2,
+            stamped_sha256 = $3,
+            verification_code = $4,
+            stamp_position = $5,
+            stamped_by = $6,
+            stamped_by_name = $7,
+            stamped_at = NOW(),
+            decision_comment = $8,
+            updated_at = NOW()
+          WHERE id = $9
+          `,
+          [
+            stampedFileName,
+            pdfBuffer,
+            sha256,
+            verificationCode,
+            stampPosition,
+            req.user?.id || null,
+            req.user?.full_name || "Chairman",
+            String(comment || "Bulk approved").trim(),
+            vId,
+          ]
+        );
+
+        await logAudit({
+          voucherId: vId,
+          action: "APPROVED_STAMPED",
+          user: req.user,
+          comment: `Bulk Approved & E-Stamped (${verificationCode}). SHA-256: ${sha256.slice(0, 16)}... ${comment ? `Note: ${comment}` : ""}`.trim(),
+        });
+
+        if (voucher.uploaded_by && String(voucher.uploaded_by) !== String(req.user?.id)) {
+          createNotification({
+            userId: voucher.uploaded_by,
+            actorId: req.user?.id,
+            actorName: req.user?.full_name || "Chairman",
+            type: "voucher_approved",
+            title: `Voucher Approved: #${voucher.voucher_no}`,
+            message: `Your ${voucher.doc_type} #${voucher.voucher_no} has been approved and E-Stamped by ${req.user?.full_name || "Chairman"}.`,
+            link: "/vouchers",
+            entityId: vId,
+          }).catch(() => {});
+        }
+
+        approvedCount++;
+        results.push({ id: vId, voucher_no: voucher.voucher_no, verificationCode });
+      } catch (err) {
+        console.error("Bulk approve item error:", vId, err.message);
+        failedCount++;
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Bulk approval complete: ${approvedCount} approved & E-Stamped${
+        skippedCount > 0 ? `, ${skippedCount} skipped` : ""
+      }${failedCount > 0 ? `, ${failedCount} failed` : ""}.`,
+      approvedCount,
+      skippedCount,
+      failedCount,
+      results,
+    });
+  } catch (error) {
+    console.error("bulkApproveAndStampVouchers error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Bulk approval failed: " + (error.message || "Unknown error"),
+    });
+  }
+};
+
 module.exports = {
   ensureVoucherTables,
   verifyAccessPin,
@@ -1916,6 +2100,7 @@ module.exports = {
   serveOriginalFile,
   serveStampedFile,
   approveAndStampVoucher,
+  bulkApproveAndStampVouchers,
   requestRevisionVoucher,
   rejectVoucher,
   voidVoucher,
