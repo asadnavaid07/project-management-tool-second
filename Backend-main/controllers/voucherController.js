@@ -80,9 +80,16 @@ const ensureVoucherTables = async () => {
       updated_by TEXT,
       updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS user_voucher_pins (
+      user_id TEXT PRIMARY KEY,
+      pin_hash TEXT NOT NULL,
+      created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
   `);
 
-  // Ensure default stamp row with default PIN exists (hashed)
+  // Ensure default stamp row with default PIN exists (hashed) — used ONLY for Chairman E-Stamp Approval
   const stampCheck = await pool.query(`SELECT id, pin_hash FROM company_stamps WHERE id = $1`, [
     DEFAULT_STAMP_ID,
   ]);
@@ -113,32 +120,130 @@ const isAdminOrChairman = (user) => {
 };
 
 /* =========================================================
+   GET /api/vouchers/pin-status
+   Check whether the logged-in user has set up their personal Voucher PIN
+========================================================= */
+const getPinStatus = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    const userId = String(req.user?.id || "").trim();
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Unauthorized." });
+    }
+    const result = await pool.query(
+      `SELECT user_id FROM user_voucher_pins WHERE user_id = $1`,
+      [userId]
+    );
+    return res.status(200).json({
+      success: true,
+      hasPin: result.rows.length > 0,
+    });
+  } catch (error) {
+    console.error("getPinStatus error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to check PIN status.",
+    });
+  }
+};
+
+/* =========================================================
+   POST /api/vouchers/setup-pin
+   Allow any authenticated user to set up their own personal 4–6 digit Voucher PIN
+========================================================= */
+const setupAccessPin = async (req, res) => {
+  try {
+    await ensureVoucherTables();
+    const userId = String(req.user?.id || "").trim();
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Unauthorized." });
+    }
+
+    const pinStr = String(req.body?.pin || "").trim();
+    const confirmStr = String(req.body?.confirmPin ?? pinStr).trim();
+
+    if (!/^\d{4,6}$/.test(pinStr)) {
+      return res.status(400).json({
+        success: false,
+        message: "Personal PIN must be 4 to 6 numeric digits.",
+      });
+    }
+    if (pinStr !== confirmStr) {
+      return res.status(400).json({
+        success: false,
+        message: "PIN and Confirm PIN do not match.",
+      });
+    }
+
+    const existing = await pool.query(
+      `SELECT user_id FROM user_voucher_pins WHERE user_id = $1`,
+      [userId]
+    );
+    if (existing.rows.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: "Your personal PIN is already set. Please enter it to unlock.",
+      });
+    }
+
+    const pinHash = await bcrypt.hash(pinStr, 10);
+    await pool.query(
+      `INSERT INTO user_voucher_pins (user_id, pin_hash, created_at, updated_at)
+       VALUES ($1, $2, NOW(), NOW())`,
+      [userId, pinHash]
+    );
+
+    return res.status(201).json({
+      success: true,
+      verified: true,
+      message: "Personal Voucher PIN created successfully.",
+    });
+  } catch (error) {
+    console.error("setupAccessPin error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to save personal PIN.",
+    });
+  }
+};
+
+/* =========================================================
    POST /api/vouchers/verify-pin
-   ANY authenticated user must pass PIN gate before opening Vouchers tab
+   Verify the logged-in user's OWN personal PIN (never the Chairman's E-Stamp PIN)
 ========================================================= */
 const verifyAccessPin = async (req, res) => {
   try {
     await ensureVoucherTables();
-    const { pin } = req.body;
-    if (!pin || !String(pin).trim()) {
+    const userId = String(req.user?.id || "").trim();
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Unauthorized." });
+    }
+
+    const pinStr = String(req.body?.pin || "").trim();
+    if (!pinStr) {
       return res.status(400).json({
         success: false,
         message: "PIN code is required to access Vouchers.",
       });
     }
 
-    const stampRes = await pool.query(`SELECT pin_hash FROM company_stamps WHERE id = $1`, [
-      DEFAULT_STAMP_ID,
-    ]);
-    const stampRow = stampRes.rows[0];
-    const pinValid = stampRow?.pin_hash
-      ? await bcrypt.compare(String(pin).trim(), stampRow.pin_hash)
-      : String(pin).trim() === DEFAULT_APPROVAL_PIN;
+    const pinRes = await pool.query(
+      `SELECT pin_hash FROM user_voucher_pins WHERE user_id = $1`,
+      [userId]
+    );
+    if (pinRes.rows.length === 0) {
+      return res.status(400).json({
+        success: false,
+        needsSetup: true,
+        message: "Please set up your personal Voucher PIN first.",
+      });
+    }
 
+    const pinValid = await bcrypt.compare(pinStr, pinRes.rows[0].pin_hash);
     if (!pinValid) {
       return res.status(401).json({
         success: false,
-        message: "Invalid PIN code. Access denied.",
+        message: "Invalid personal PIN code. Access denied.",
       });
     }
 
@@ -2090,6 +2195,8 @@ const bulkApproveAndStampVouchers = async (req, res) => {
 
 module.exports = {
   ensureVoucherTables,
+  getPinStatus,
+  setupAccessPin,
   verifyAccessPin,
   uploadVoucher,
   createGeneratedVoucher,

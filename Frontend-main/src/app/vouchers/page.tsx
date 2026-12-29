@@ -152,9 +152,12 @@ export default function VouchersPage() {
     isAdminOrChairman ? "queue" : "upload"
   );
 
-  // Mandatory PIN Gate (required for ALL users every time they open the Vouchers tab)
+  // Mandatory Personal PIN Gate (each user sets & uses their own personal 4–6 digit PIN)
   const [pinUnlocked, setPinUnlocked] = useState(false);
+  const [pinStatusLoading, setPinStatusLoading] = useState(true);
+  const [hasPersonalPin, setHasPersonalPin] = useState(false);
   const [gatePin, setGatePin] = useState("");
+  const [gateConfirmPin, setGateConfirmPin] = useState("");
   const [gateError, setGateError] = useState("");
   const [gateBusy, setGateBusy] = useState(false);
 
@@ -164,6 +167,32 @@ export default function VouchersPage() {
       setActiveTab("upload");
     }
   }, [user, isAdminOrChairman]);
+
+  // Check whether this logged-in user has already set up their personal Voucher PIN
+  useEffect(() => {
+    if (!user || pinUnlocked) return;
+    let cancelled = false;
+    setPinStatusLoading(true);
+    fetch(`${API_BASE}/vouchers/pin-status`, {
+      headers: getAuthOnlyHeaders(),
+    })
+      .then((r) => r.json().catch(() => ({})))
+      .then((data) => {
+        if (cancelled) return;
+        if (data && data.success) {
+          setHasPersonalPin(Boolean(data.hasPin));
+        }
+      })
+      .catch(() => {
+        // Ignore network error; default to setup/verify flow
+      })
+      .finally(() => {
+        if (!cancelled) setPinStatusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, pinUnlocked]);
 
   // Upload Form State
   const [uploadForm, setUploadForm] = useState({
@@ -644,27 +673,65 @@ export default function VouchersPage() {
 
   const handleUnlockVouchers = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!gatePin.trim()) {
-      setGateError("Please enter the PIN code to open Vouchers.");
+    const cleanPin = gatePin.trim();
+    if (!/^\d{4,6}$/.test(cleanPin)) {
+      setGateError("Please enter a 4 to 6 digit numeric PIN.");
       return;
     }
+
+    if (!hasPersonalPin) {
+      const cleanConfirm = gateConfirmPin.trim();
+      if (cleanPin !== cleanConfirm) {
+        setGateError("PIN and Confirm PIN do not match.");
+        return;
+      }
+      setGateBusy(true);
+      setGateError("");
+      try {
+        const res = await fetch(`${API_BASE}/vouchers/setup-pin`, {
+          method: "POST",
+          headers: getJsonHeaders(),
+          body: JSON.stringify({ pin: cleanPin, confirmPin: cleanConfirm }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.message || "Failed to create personal PIN.");
+        }
+        setHasPersonalPin(true);
+        setPinUnlocked(true);
+        setGatePin("");
+        setGateConfirmPin("");
+        setGateError("");
+      } catch (err: any) {
+        setGateError(err.message || "Failed to save personal PIN.");
+      } finally {
+        setGateBusy(false);
+      }
+      return;
+    }
+
     setGateBusy(true);
     setGateError("");
     try {
       const res = await fetch(`${API_BASE}/vouchers/verify-pin`, {
         method: "POST",
         headers: getJsonHeaders(),
-        body: JSON.stringify({ pin: gatePin.trim() }),
+        body: JSON.stringify({ pin: cleanPin }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || "Invalid PIN code. Access denied.");
+        if (data.needsSetup) {
+          setHasPersonalPin(false);
+          setGatePin("");
+          setGateConfirmPin("");
+        }
+        throw new Error(data.message || "Invalid personal PIN code. Access denied.");
       }
       setPinUnlocked(true);
       setGatePin("");
       setGateError("");
     } catch (err: any) {
-      setGateError(err.message || "Invalid PIN code.");
+      setGateError(err.message || "Invalid personal PIN code.");
     } finally {
       setGateBusy(false);
     }
@@ -673,7 +740,7 @@ export default function VouchersPage() {
   const tokenParam = encodeURIComponent(getToken());
 
   // Wait briefly until user loads
-  if (!user) {
+  if (!user || (!pinUnlocked && pinStatusLoading)) {
     return (
       <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-6 text-slate-400 text-sm">
         Loading...
@@ -702,13 +769,15 @@ export default function VouchersPage() {
                 Al Rahim Group
               </p>
               <h1 className="text-xl font-black tracking-tight text-white mt-1.5">
-                Executive Finance Vault
+                {hasPersonalPin ? "Executive Finance Vault" : "Set Up Your Personal PIN"}
               </h1>
               <p className="text-xs text-slate-300 mt-1 max-w-xs">
-                Enter your security PIN to access confidential Vouchers, Cheques &amp; E-Stamping.
+                {hasPersonalPin
+                  ? "Enter your personal 4–6 digit security PIN to access Vouchers & Cheques."
+                  : "Create your own private 4–6 digit PIN to protect your Vouchers access. Do not share it with anyone."}
               </p>
               <span className="mt-3 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-200 bg-emerald-500/15 border border-emerald-400/25 px-2.5 py-1 rounded-full">
-                <Lock size={10} /> Protected Access
+                <Lock size={10} /> {hasPersonalPin ? "Personal PIN Protected" : "First-Time PIN Setup"}
               </span>
             </div>
           </div>
@@ -724,7 +793,7 @@ export default function VouchersPage() {
 
             <div>
               <label className="block text-[11px] font-extrabold text-slate-600 mb-2 text-center uppercase tracking-[0.16em]">
-                Security PIN Code (4–6 digits)
+                {hasPersonalPin ? "Personal PIN Code (4–6 digits)" : "Create Personal PIN (4–6 digits)"}
               </label>
               <input
                 type="password"
@@ -740,18 +809,43 @@ export default function VouchersPage() {
               />
             </div>
 
+            {!hasPersonalPin && (
+              <div>
+                <label className="block text-[11px] font-extrabold text-slate-600 mb-2 text-center uppercase tracking-[0.16em]">
+                  Confirm Personal PIN
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={gateConfirmPin}
+                  onChange={(e) => setGateConfirmPin(e.target.value.replace(/\D/g, ""))}
+                  placeholder="••••"
+                  style={{ outline: "none" }}
+                  className="w-full px-4 py-3.5 text-center text-2xl font-black tracking-[0.55em] text-slate-900 bg-slate-50 border-2 border-slate-200 rounded-2xl transition-all focus:bg-white focus:border-indigo-600 focus:ring-4 focus:ring-indigo-500/15 placeholder:text-slate-300"
+                />
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={gateBusy}
               className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer"
             >
               <KeyRound size={16} />
-              {gateBusy ? "Verifying Security PIN..." : "Unlock Finance Vault"}
+              {gateBusy
+                ? hasPersonalPin
+                  ? "Verifying Personal PIN..."
+                  : "Saving Personal PIN..."
+                : hasPersonalPin
+                ? "Unlock Finance Vault"
+                : "Save Personal PIN & Unlock"}
             </button>
 
             <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
               <ShieldCheck size={13} className="text-emerald-600" />
-              <span>PIN required on every visit • Encrypted Audit Trail</span>
+              <span>Private per-user PIN • Encrypted Audit Trail</span>
             </div>
           </form>
         </div>

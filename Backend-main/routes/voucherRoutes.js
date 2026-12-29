@@ -3,6 +3,8 @@ const multer = require("multer");
 const router = express.Router();
 const { authenticate } = require("../middleware/authMiddleware");
 const {
+  getPinStatus,
+  setupAccessPin,
   verifyAccessPin,
   uploadVoucher,
   createGeneratedVoucher,
@@ -52,7 +54,9 @@ const stampUpload = multer({
 
 router.use(authenticate);
 
-// ANY authenticated user must verify PIN to open the Vouchers tab
+// ANY authenticated user has their own personal PIN to open the Vouchers tab
+router.get("/pin-status", getPinStatus);
+router.post("/setup-pin", setupAccessPin);
 router.post("/verify-pin", verifyAccessPin);
 
 // ANY authenticated user can upload OR auto-generate a voucher/cheque
