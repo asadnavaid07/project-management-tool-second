@@ -565,71 +565,11 @@ export default function VouchersPage() {
 
   const tokenParam = encodeURIComponent(getToken());
 
-  // Wait briefly until user loads so Admin doesn't flash the Coming Soon screen
+  // Wait briefly until user loads
   if (!user) {
     return (
       <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-6 text-slate-400 text-sm">
         Loading...
-      </div>
-    );
-  }
-
-  // Disabled for all non-admin users — show Coming Soon note from Asad Navaid
-  if (!isAdminOrChairman) {
-    return (
-      <div className="min-h-[calc(100dvh-100px)] flex items-center justify-center p-4 sm:p-6">
-        <div className="w-full max-w-lg bg-white rounded-3xl border border-slate-200/90 shadow-[0_24px_60px_-15px_rgba(15,23,42,0.18)] overflow-hidden text-center">
-          {/* Branded Executive Header */}
-          <div className="bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#0f172a] px-6 sm:px-8 pt-8 pb-9 text-white relative overflow-hidden">
-            <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-indigo-500/20 blur-3xl pointer-events-none" />
-            <div className="absolute -bottom-16 -left-16 w-48 h-48 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
-
-            <div className="relative z-10 flex flex-col items-center">
-              <div className="w-16 h-16 rounded-2xl bg-white p-1.5 shadow-xl ring-4 ring-white/10 mb-3.5 flex items-center justify-center">
-                <img
-                  src="/arg-logo.jpg"
-                  alt="Al Rahim Group"
-                  className="w-full h-full object-contain rounded-xl"
-                />
-              </div>
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.26em] text-indigo-200/90">
-                Al Rahim Group
-              </p>
-              <span className="mt-2.5 inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-200 bg-amber-400/15 border border-amber-300/30 px-3 py-1 rounded-full">
-                <Clock size={11} /> Coming Soon
-              </span>
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-3">
-                COMING SOON
-              </h1>
-              <p className="text-xs text-slate-300 mt-1.5">
-                Vouchers &amp; Cheques E-Approval System
-              </p>
-            </div>
-          </div>
-
-          <div className="h-1 bg-gradient-to-r from-indigo-500 via-emerald-400 to-indigo-500" />
-
-          <div className="p-6 sm:p-8 space-y-5">
-            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 text-left space-y-2.5">
-              <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-indigo-600">
-                Note from Asad Navaid
-              </p>
-              <p className="text-sm text-slate-700 leading-relaxed">
-                The <strong>Vouchers &amp; Cheques E-Approval System</strong> is currently
-                disabled for general access while final testing and setup are underway. It
-                will be activated for everyone shortly.
-              </p>
-              <p className="text-xs font-extrabold text-slate-900 pt-1">
-                — Asad Navaid
-              </p>
-            </div>
-
-            <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
-              <ShieldCheck size={13} className="text-emerald-600" />
-              <span>Al Rahim Group • Executive Finance Vault</span>
-            </div>
-          </div>
-        </div>
       </div>
     );
   }

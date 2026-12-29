@@ -52,7 +52,7 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
       { label: "Team Performance", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
-      { label: "Vouchers & E-Stamp", href: "/vouchers", icon: FileCheck2, badge: "Soon" },
+      { label: "Vouchers & E-Stamp", href: "/vouchers", icon: FileCheck2 },
     ],
   },
 ];
@@ -81,7 +81,7 @@ const MEMBER_NAV_GROUPS: NavGroup[] = [
       { label: "My Velocity & Stats", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
-      { label: "Upload Voucher", href: "/vouchers", icon: FileCheck2, badge: "Soon" },
+      { label: "Submit Voucher", href: "/vouchers", icon: FileCheck2 },
     ],
   },
 ];
