@@ -19,6 +19,7 @@ import {
   Sparkles,
   Megaphone,
   FileCheck2,
+  MessageSquarePlus,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 
@@ -52,6 +53,7 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
       { label: "Team Performance", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
+      { label: "Remarks & Suggestions", href: "/suggestions", icon: MessageSquarePlus },
       { label: "Vouchers & E-Stamp", href: "/vouchers", icon: FileCheck2 },
     ],
   },
@@ -81,6 +83,7 @@ const MEMBER_NAV_GROUPS: NavGroup[] = [
       { label: "My Velocity & Stats", href: "/performance", icon: Activity },
       { label: "Daily Updates", href: "/daily-updates", icon: Sparkles },
       { label: "Announcements", href: "/announcements", icon: Megaphone },
+      { label: "Remarks & Suggestions", href: "/suggestions", icon: MessageSquarePlus },
       { label: "Submit Voucher", href: "/vouchers", icon: FileCheck2 },
     ],
   },
