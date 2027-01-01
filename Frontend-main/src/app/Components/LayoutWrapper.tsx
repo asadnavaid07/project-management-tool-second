@@ -10,13 +10,15 @@ import { ProgramProvider } from "@/context/ProgramContext";
 
 export default function LayoutWrapper({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isLoginPage =
+  const isStandalonePage =
     pathname === "/login" ||
     pathname === "/login-manager" ||
     pathname === "/login-member" ||
-    pathname.includes("login");
+    pathname.includes("login") ||
+    pathname.startsWith("/calender") ||
+    pathname.startsWith("/calendar");
 
-  if (isLoginPage) {
+  if (isStandalonePage) {
     return (
       <main className="min-h-[100dvh]">
         {children}

@@ -116,6 +116,7 @@ app.use("/api/attendance", require("./routes/attendanceRoutes"));
 app.use("/api/announcements", require("./routes/announcementRoutes"));
 app.use("/api/vouchers", require("./routes/voucherRoutes"));
 app.use("/api/suggestions", require("./routes/suggestionRoutes"));
+app.use("/api/meetings", require("./routes/meetingRoutes"));
 // ============================================================
 // 404 HANDLER
 // ============================================================
