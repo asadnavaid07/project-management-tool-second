@@ -335,9 +335,6 @@ export default function Projects() {
                 <p className="text-[13px] text-gray-500">
                   {scopedProjects.length} projects in {selectedProgram ? selectedProgram.name : "workspace"}
                 </p>
-                <div className="flex items-center gap-1 text-[11px] text-indigo-500 font-semibold bg-indigo-50 px-2 py-0.5 rounded-full">
-                  <Sparkles size={10} /> AI covers
-                </div>
               </div>
             </div>
           </div>
@@ -386,9 +383,12 @@ export default function Projects() {
             const isOverdue = days !== null && days < 0;
             return (
               <Link key={p.id} href={`/projects/${p.id}`} className="group block">
-                <div className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-xl hover:-translate-y-1.5 transition-all duration-200 overflow-hidden">
-                  {/* Project Branded Cover */}
-                  <ProjectCover project={p} className="h-44 w-full" />
+                <div className="bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-200 overflow-hidden">
+                  {/* Subtle top accent bar */}
+                  <div
+                    className="h-1.5 w-full"
+                    style={{ background: `linear-gradient(90deg, ${getTheme(p.name).from}, ${getTheme(p.name).to})` }}
+                  />
 
                   {/* Card body */}
                   <div className="p-5">
@@ -491,10 +491,10 @@ export default function Projects() {
                     <tr key={p.id} className="hover:bg-gray-50/60 transition-colors group">
                       <td className="py-3 px-5">
                         <Link href={`/projects/${p.id}`} className="flex items-center gap-3">
-                          {/* Mini cover thumbnail */}
-                          <div className="w-12 h-8 rounded-lg overflow-hidden flex-shrink-0">
-                            <ProjectCover project={p} className="w-full h-full" />
-                          </div>
+                          <span
+                            className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                            style={{ background: getTheme(p.name).from }}
+                          />
                           <div className="min-w-0">
                             <p className="text-[13px] font-semibold text-gray-900 group-hover:text-indigo-700 transition-colors truncate">{p.name}</p>
                             {p.domain && <p className="text-[11px] text-gray-400">{p.domain}</p>}
@@ -567,10 +567,7 @@ export default function Projects() {
             <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between flex-shrink-0">
               <div>
                 <h2 className="text-base font-bold text-gray-900">New Project</h2>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <Sparkles size={11} className="text-indigo-500" />
-                  <p className="text-xs text-indigo-500 font-semibold">AI cover auto-generated from name</p>
-                </div>
+                <p className="text-xs text-gray-500 mt-0.5">Add a new project to your workspace</p>
               </div>
               <button onClick={() => setIsModalOpen(false)} className="w-8 h-8 rounded-lg hover:bg-gray-100 flex items-center justify-center text-gray-400 transition-colors">
                 <X size={16} />
@@ -605,19 +602,6 @@ export default function Projects() {
                       </option>
                     ))}
                   </select>
-                </div>
-              )}
-
-              {/* Live Cover Preview */}
-              {previewProject && (
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-bold uppercase tracking-wide text-gray-500">Project Cover Preview</label>
-                  </div>
-                  <div className="rounded-xl overflow-hidden h-32 border border-gray-100 shadow-sm">
-                    <ProjectCover project={previewProject} className="w-full h-full" />
-                  </div>
-                  <p className="text-[10px] text-gray-400 mt-1.5">Cover style is generated dynamically from your project theme and initials.</p>
                 </div>
               )}
 
