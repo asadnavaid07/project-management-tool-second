@@ -19,8 +19,8 @@ import {
   Lock,
   ArrowLeft,
   RefreshCw,
+  KeyRound,
 } from "lucide-react";
-import Link from "next/link";
 import { API_BASE } from "@/lib/api";
 
 interface MeetingItem {
@@ -125,17 +125,22 @@ export default function MeetingCalendarPage() {
   const [formError, setFormError] = useState("");
   const [toast, setToast] = useState("");
 
-  // Check existing login session on mount
+  // Change Password Modal State
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState("");
+
+  // Check existing dedicated calendar session on mount
   useEffect(() => {
     try {
-      const savedToken =
-        localStorage.getItem("token") || localStorage.getItem("accessToken");
-      const savedUser = localStorage.getItem("user");
+      const savedToken = localStorage.getItem("calendar_token");
+      const savedUser = localStorage.getItem("calendar_user");
       if (savedToken) {
         setToken(savedToken);
         if (savedUser) {
-          const parsed = JSON.parse(savedUser);
-          setUserName(parsed?.full_name || parsed?.name || parsed?.email || "");
+          setUserName(savedUser);
         }
       }
     } catch {
@@ -161,8 +166,8 @@ export default function MeetingCalendarPage() {
         },
       });
       if (res.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("accessToken");
+        localStorage.removeItem("calendar_token");
+        localStorage.removeItem("calendar_user");
         setToken(null);
         setLoginError("Your session expired. Please sign in again.");
         return;
@@ -189,23 +194,22 @@ export default function MeetingCalendarPage() {
     setLoginError("");
     setLoginBusy(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${API_BASE}/meetings/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: email.trim(),
+          username: email.trim(),
           password,
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.token) {
-        throw new Error(data.message || "Invalid email or password.");
+        throw new Error(data.message || "Invalid username or password.");
       }
-      localStorage.setItem("token", data.token);
-      if (data.user) {
-        localStorage.setItem("user", JSON.stringify(data.user));
-        setUserName(data.user.full_name || data.user.name || data.user.email || "");
-      }
+      localStorage.setItem("calendar_token", data.token);
+      const uname = data.account?.username || email.trim();
+      localStorage.setItem("calendar_user", uname);
+      setUserName(uname);
       setToken(data.token);
       setPassword("");
     } catch (err) {
@@ -215,10 +219,45 @@ export default function MeetingCalendarPage() {
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setPwError("");
+    if (newPassword.length < 6) {
+      setPwError("New password must be at least 6 characters.");
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/meetings/auth/change-password`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to update password.");
+      }
+      setPwModalOpen(false);
+      setCurrentPassword("");
+      setNewPassword("");
+      showToast("Meeting Calendar password updated!");
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "Failed to update password.");
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
   const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("accessToken");
-    localStorage.removeItem("user");
+    localStorage.removeItem("calendar_token");
+    localStorage.removeItem("calendar_user");
     setToken(null);
     setMeetings([]);
     setSelectedDateStr(null);
@@ -363,7 +402,7 @@ export default function MeetingCalendarPage() {
               Meeting Calendar
             </h1>
             <p className="text-xs text-slate-300 mt-1">
-              Sign in with your portal credentials to schedule meetings and manage meeting notes.
+              Sign in with your dedicated Meeting Calendar credentials to manage meetings and notes.
             </p>
           </div>
 
@@ -376,15 +415,15 @@ export default function MeetingCalendarPage() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Email Address
+                Username / Email
               </label>
               <input
-                type="email"
+                type="text"
                 required
                 autoFocus
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
+                placeholder="meetings@alrahimgroup.com"
                 className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
               />
             </div>
@@ -594,12 +633,19 @@ export default function MeetingCalendarPage() {
             >
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
             </button>
-            <Link
-              href="/dashboard"
-              className="hidden md:inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-bold text-gray-700"
+            <button
+              type="button"
+              onClick={() => {
+                setPwError("");
+                setCurrentPassword("");
+                setNewPassword("");
+                setPwModalOpen(true);
+              }}
+              className="p-2 rounded-xl border border-gray-200 hover:bg-indigo-50 hover:text-indigo-600 hover:border-indigo-200 text-gray-500 cursor-pointer"
+              title="Change calendar password"
             >
-              Portal
-            </Link>
+              <KeyRound size={14} />
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -1024,6 +1070,89 @@ export default function MeetingCalendarPage() {
                   : editingId
                   ? "Save Changes"
                   : "Schedule Meeting"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Change Calendar Password Modal */}
+      {pwModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleChangePassword}
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden"
+          >
+            <div className="px-6 py-4 bg-gradient-to-r from-indigo-950 to-slate-900 text-white flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold flex items-center gap-2">
+                  <KeyRound size={16} className="text-indigo-300" />
+                  Change Calendar Password
+                </h3>
+                <p className="text-[11px] text-indigo-200 mt-0.5">
+                  Updates the separate login password for /calender only.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={pwBusy}
+                onClick={() => setPwModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {pwError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+                  {pwError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  New Password (min 6 characters)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={pwBusy}
+                onClick={() => setPwModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200/70 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="px-5 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm disabled:opacity-60 cursor-pointer"
+              >
+                {pwBusy ? "Updating..." : "Update Password"}
               </button>
             </div>
           </form>

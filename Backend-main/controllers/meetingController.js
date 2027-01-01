@@ -1,7 +1,15 @@
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
 const pool = require("../config/db");
 
 const ALLOWED_STATUSES = ["Scheduled", "Completed", "Cancelled"];
+const JWT_SECRET = process.env.JWT_SECRET || "arg-secret-key-2025";
+const CALENDAR_ACCOUNT_ID = "default-calendar-account";
+const DEFAULT_CALENDAR_USERNAME =
+  process.env.CALENDAR_USERNAME || "meetings@alrahimgroup.com";
+const DEFAULT_CALENDAR_PASSWORD =
+  process.env.CALENDAR_PASSWORD || "ARG@Meetings2027";
 
 let tableReady = false;
 
@@ -25,8 +33,187 @@ const ensureMeetingsTable = async () => {
     );
     CREATE INDEX IF NOT EXISTS idx_scheduled_meetings_date
       ON scheduled_meetings(meeting_date ASC, meeting_time ASC);
+
+    CREATE TABLE IF NOT EXISTS calendar_auth (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );
   `);
+
+  // Seed separate calendar login credentials if not already created
+  const authCheck = await pool.query(
+    `SELECT id FROM calendar_auth WHERE id = $1`,
+    [CALENDAR_ACCOUNT_ID]
+  );
+  if (authCheck.rows.length === 0) {
+    const hash = await bcrypt.hash(DEFAULT_CALENDAR_PASSWORD, 10);
+    await pool.query(
+      `INSERT INTO calendar_auth (id, username, password_hash, updated_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (id) DO NOTHING`,
+      [CALENDAR_ACCOUNT_ID, DEFAULT_CALENDAR_USERNAME.toLowerCase(), hash]
+    );
+  }
+
   tableReady = true;
+};
+
+/* =========================================================
+   Middleware: Dedicated Calendar Auth Check
+   Accepts ONLY tokens issued by /api/meetings/auth/login
+========================================================= */
+const requireCalendarAuth = (req, res, next) => {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (!token) {
+    return res.status(401).json({
+      success: false,
+      message: "Calendar sign-in required.",
+    });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || decoded.type !== "calendar_access") {
+      return res.status(401).json({
+        success: false,
+        message: "Please sign in with your dedicated Meeting Calendar credentials.",
+      });
+    }
+    req.calendarUser = decoded;
+    return next();
+  } catch {
+    return res.status(401).json({
+      success: false,
+      message: "Calendar session expired. Please sign in again.",
+    });
+  }
+};
+
+/* =========================================================
+   POST /api/meetings/auth/login
+   Dedicated login for /calender
+========================================================= */
+const calendarLogin = async (req, res) => {
+  try {
+    await ensureMeetingsTable();
+    const rawUser = String(req.body?.username || req.body?.email || "").trim().toLowerCase();
+    const rawPass = String(req.body?.password || "");
+
+    if (!rawUser || !rawPass) {
+      return res.status(400).json({
+        success: false,
+        message: "Username and password are required.",
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT id, username, password_hash FROM calendar_auth WHERE id = $1`,
+      [CALENDAR_ACCOUNT_ID]
+    );
+    if (result.rows.length === 0) {
+      return res.status(500).json({
+        success: false,
+        message: "Calendar account not initialized.",
+      });
+    }
+
+    const account = result.rows[0];
+    const userMatch = rawUser === String(account.username || "").toLowerCase();
+    const passMatch = await bcrypt.compare(rawPass, account.password_hash);
+
+    if (!userMatch || !passMatch) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid Meeting Calendar username or password.",
+      });
+    }
+
+    const token = jwt.sign(
+      {
+        type: "calendar_access",
+        accountId: account.id,
+        username: account.username,
+      },
+      JWT_SECRET,
+      { expiresIn: "30d" }
+    );
+
+    return res.status(200).json({
+      success: true,
+      token,
+      account: {
+        username: account.username,
+      },
+    });
+  } catch (error) {
+    console.error("calendarLogin error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to sign in to Meeting Calendar.",
+    });
+  }
+};
+
+/* =========================================================
+   POST /api/meetings/auth/change-password
+   Update the dedicated calendar password (requires calendar session)
+========================================================= */
+const changeCalendarPassword = async (req, res) => {
+  try {
+    await ensureMeetingsTable();
+    const currentPassword = String(req.body?.currentPassword || "");
+    const newPassword = String(req.body?.newPassword || "");
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Current and new password are required.",
+      });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters.",
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT id, password_hash FROM calendar_auth WHERE id = $1`,
+      [CALENDAR_ACCOUNT_ID]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "Account not found." });
+    }
+
+    const match = await bcrypt.compare(currentPassword, result.rows[0].password_hash);
+    if (!match) {
+      return res.status(401).json({
+        success: false,
+        message: "Current password is incorrect.",
+      });
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    await pool.query(
+      `UPDATE calendar_auth SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      [newHash, CALENDAR_ACCOUNT_ID]
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Meeting Calendar password updated successfully.",
+    });
+  } catch (error) {
+    console.error("changeCalendarPassword error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update password.",
+    });
+  }
 };
 
 const normalizeUrl = (raw) => {
@@ -123,8 +310,8 @@ const createMeeting = async (req, res) => {
     }
 
     const id = `mtg-${crypto.randomUUID()}`;
-    const createdBy = String(req.user?.id || "");
-    const createdByName = req.user?.full_name || req.user?.name || req.user?.email || "User";
+    const createdBy = String(req.calendarUser?.accountId || CALENDAR_ACCOUNT_ID);
+    const createdByName = req.calendarUser?.username || "Calendar User";
 
     const insertRes = await pool.query(
       `
@@ -313,6 +500,9 @@ const deleteMeeting = async (req, res) => {
 };
 
 module.exports = {
+  requireCalendarAuth,
+  calendarLogin,
+  changeCalendarPassword,
   getMeetings,
   createMeeting,
   updateMeeting,
